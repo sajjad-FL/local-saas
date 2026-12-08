@@ -1,5 +1,6 @@
 {
   "rewrites": [
+    { "source": "/billing-software-:city", "destination": "/billing-software-:city/index.html" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

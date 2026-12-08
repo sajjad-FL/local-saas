@@ -12,24 +12,18 @@ import FAQ from '../landing/sections/FAQ.jsx';
 import FinalCTA from '../landing/sections/FinalCTA.jsx';
 import '../landing/landing.css';
 
-const TITLE = 'Quivom — Billing, Inventory & Fee Management for Indian Businesses';
-const DESCRIPTION = 'Quivom is an all-in-one app for Indian shops, gyms, tuition centres, hostels and mess businesses: digital billing, inventory, recurring fees, payments, Google reviews and reports.';
+import { useSeo } from '../landing/seo.js';
+import { SITE_URL } from '../landing/cities.js';
+
+// Keep in step with the defaults in index.html (what crawlers that don't run JS see).
+const TITLE = 'Quivom — Billing & Fee Software for Assam, Kolkata & Hyderabad';
+const DESCRIPTION = 'Quivom is a billing, inventory and fee tracking app for shops, gyms, hostels, mess and tuition centres in Guwahati, Bijni, Bongaigaon, Kolkata and Hyderabad.';
 
 export default function Landing() {
+  useSeo({ title: TITLE, description: DESCRIPTION, url: `${SITE_URL}/`, geoRegion: 'IN', geoPlacename: 'Assam; Kolkata; Hyderabad' });
   useEffect(() => {
-    const prevTitle = document.title;
-    document.title = TITLE;
-    let meta = document.querySelector('meta[name="description"]');
-    const created = !meta;
-    if (!meta) { meta = document.createElement('meta'); meta.name = 'description'; document.head.appendChild(meta); }
-    const prevDesc = meta.content;
-    meta.content = DESCRIPTION;
     document.documentElement.classList.add('qv-smooth');
-    return () => {
-      document.title = prevTitle;
-      if (created) meta.remove(); else meta.content = prevDesc;
-      document.documentElement.classList.remove('qv-smooth');
-    };
+    return () => document.documentElement.classList.remove('qv-smooth');
   }, []);
 
   return (
