@@ -37,6 +37,17 @@ const WORDS = {
     member: 'student', start: 'Start date', fee: 'Fee',
     setupHint: 'Your fee plans and batches.',
   },
+  // a shop mostly sells (Sales page, catalogue); plans are for repeat customers, e.g. a tailoring
+  // package or a monthly saree club, and customers can be grouped (walk-in, wholesale, regular)
+  shop: {
+    plan: 'Package', plans: 'Packages & memberships',
+    plansHint: 'Optional: anything a customer pays for every month, like a saving scheme or a tailoring package.',
+    planExample: 'Saree saving scheme ₹1,000 a month', planPlaceholder: 'e.g. Monthly saving scheme',
+    group: 'Customer group', groups: 'Customer groups',
+    groupsHint: 'For example regular, wholesale or VIP customers.', groupPlaceholder: 'e.g. Wholesale',
+    member: 'customer', start: 'Start date', fee: 'Package fee',
+    setupHint: 'Your products to sell, and optional packages for regular customers.',
+  },
 };
 
 export const words = (type) => WORDS[type] || WORDS.gym;

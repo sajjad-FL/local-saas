@@ -268,7 +268,7 @@ export default function Reports() {
 
                     <td>
                       <span className={`table-plan-pill ${getPlanPillClass(m.planName)}`}>
-                        {m.planName || <span style={{ color: "#94a3b8" }}>—</span>}
+                        {m.planName || <span style={{ color: "#A8A29E" }}>—</span>}
                       </span>
                     </td>
 
@@ -290,7 +290,7 @@ export default function Reports() {
                           </span>
                         )}
                         {(mon.status === "none" || mon.status === "not_joined" || !mon.status) && (
-                          <span className="status-pill-cell none" style={{ color: "#94a3b8" }}>
+                          <span className="status-pill-cell none" style={{ color: "#A8A29E" }}>
                             —
                           </span>
                         )}
@@ -298,7 +298,7 @@ export default function Reports() {
                     ))}
 
                     <td style={{ textAlign: "right", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
-                      {m.totalPaid != null ? formatINR(m.totalPaid) : <span style={{ color: "#94a3b8" }}>—</span>}
+                      {m.totalPaid != null ? formatINR(m.totalPaid) : <span style={{ color: "#A8A29E" }}>—</span>}
                     </td>
 
                     <td>

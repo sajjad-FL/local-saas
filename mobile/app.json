@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "LocalSaaS",
-    "slug": "local-saas-mobile",
+    "name": "Quivom",
+    "slug": "drivek",
     "scheme": "localsaas",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -14,7 +14,7 @@
     "android": {
       "package": "com.localsaas.app",
       "adaptiveIcon": {
-        "backgroundColor": "#5B3DF5",
+        "backgroundColor": "#A8600A",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -24,7 +24,14 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-sharing"
-    ]
+      "expo-sharing",
+      "expo-font"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "dc5ec37c-d358-432b-aaaf-323e9d8dcc71"
+      }
+    },
+    "owner": "salam17"
   }
 }

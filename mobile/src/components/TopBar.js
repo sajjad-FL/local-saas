@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useBiz } from '../context/BizContext';
 import { useTheme } from '../context/ThemeContext';
 import { BIZ_CONFIG } from '../constants/theme';
@@ -14,6 +15,7 @@ export default function TopBar({
   const { biz, businesses = [], switchBiz } = useBiz();
   const { theme, isDark, toggleTheme } = useTheme();
   const [bizPickerOpen, setBizPickerOpen] = useState(false);
+  const insets = useSafeAreaInsets(); // the business list opens just under the top bar
 
   const bizType = biz?.type || 'gym';
   const typeConfig = BIZ_CONFIG[bizType] || BIZ_CONFIG.gym;
@@ -55,7 +57,7 @@ export default function TopBar({
             onPress={() => businesses.length > 1 && setBizPickerOpen(true)}
             style={styles.brandInfo}>
             <Text style={[styles.brandName, { color: theme.colors.text }]} numberOfLines={1}>
-              {biz?.name || 'LocalSaaS'}
+              {biz?.name || 'Quivom'}
             </Text>
             {businesses.length > 1 && (
               <Icon name="chevron-down" size={13} color={theme.colors.textMuted} />
@@ -96,15 +98,26 @@ export default function TopBar({
         </View>
       </View>
 
+      {biz?.status !== 'suspended' && biz?.writeEnabled === false && (
+        <View style={{ backgroundColor: isDark ? 'rgba(217, 119, 6, 0.2)' : '#FEF3C7', borderBottomWidth: 1, borderBottomColor: '#F59E0B', paddingHorizontal: 14, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Icon name="eye-outline" size={16} color={isDark ? '#FBBF24' : '#92400E'} />
+          <Text style={{ flex: 1, fontSize: 12, color: isDark ? '#FDE68A' : '#92400E', fontWeight: '600' }}>
+            View-only mode: Write operations are disabled by admin{biz.readOnlyReason ? ` (${biz.readOnlyReason})` : ''}.
+          </Text>
+        </View>
+      )}
+
       {/* Switch Business Dropdown Modal */}
       {businesses.length > 1 && (
         <Modal
           visible={bizPickerOpen}
           transparent
+          statusBarTranslucent
+          navigationBarTranslucent
           animationType="fade"
           onRequestClose={() => setBizPickerOpen(false)}>
           <TouchableOpacity
-            style={styles.modalOverlay}
+            style={[styles.modalOverlay, { paddingTop: insets.top + 60 }]}
             activeOpacity={1}
             onPress={() => setBizPickerOpen(false)}>
             <View

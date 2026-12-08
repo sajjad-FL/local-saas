@@ -26,7 +26,7 @@ import {
 } from '../ui.jsx';
 
 // the Sort menu; header clicks can pick the other directions, which still get a name
-const SORT_OPTIONS = [['late_desc', 'Most late first'], ['balance_desc', 'Most owed first'], ['renewal_asc', 'Expiring soonest'], ['joined_desc', 'Newest joined']];
+const SORT_OPTIONS = [['late_desc', 'Most late first'], ['balance_desc', 'Most owed first'], ['renewal_asc', 'Renews soonest'], ['joined_desc', 'Newest joined'], ['name_asc', 'Name A–Z']];
 const SORT_LABELS = {
   ...Object.fromEntries(SORT_OPTIONS),
   late_asc: 'Least late first', balance_asc: 'Least owed first', renewal_desc: 'Expiring latest',
@@ -180,6 +180,7 @@ export default function Members() {
   const chooseBuilding = (id) => { setGroupFilter(id); setFloorFilter('all'); setRoomFilter('all'); };
   const chooseFloor = (id) => { setFloorFilter(id); setRoomFilter('all'); };
   const [filtering, setFiltering] = useState(false); // phones: the filter sheet
+  const [ph, setPh] = useState({}); // phones: the extra sheet filters (see PH_GROUPS)
 
   const planMatch = (m, p) => (m.planName || m.planId?.name || '').toLowerCase() === p.toLowerCase();
   const roomOf = (m) => roomById.get(m.roomId?._id || m.roomId);
@@ -210,22 +211,24 @@ export default function Members() {
     return true;
   };
 
+  const compare = (a, b) => {
+    const [col, dir] = sortBy.split('_');
+    const sign = dir === 'desc' ? -1 : 1;
+    if (col === 'renewal') {
+      if (!a.nextRenewal) return 1; // no date always last
+      if (!b.nextRenewal) return -1;
+      return (new Date(a.nextRenewal) - new Date(b.nextRenewal)) * sign;
+    }
+    if (col === 'joined') return (new Date(a.joinDate) - new Date(b.joinDate)) * sign;
+    if (col === 'balance') return ((a.balance || 0) - (b.balance || 0)) * sign;
+    if (col === 'late') return (daysLate(a) - daysLate(b)) * sign || ((a.balance || 0) - (b.balance || 0)) * sign;
+    if (col === 'visit') return ((daysAway(a) ?? -1) - (daysAway(b) ?? -1)) * sign;
+    if (col === 'name') return (a.name || '').localeCompare(b.name || '') * sign;
+    return 0;
+  };
   const filtered = useMemo(() => (members || [])
     .filter((m) => passes(m))
-    .sort((a, b) => {
-      const [col, dir] = sortBy.split('_');
-      const sign = dir === 'desc' ? -1 : 1;
-      if (col === 'renewal') {
-        if (!a.nextRenewal) return 1; // no date always last
-        if (!b.nextRenewal) return -1;
-        return (new Date(a.nextRenewal) - new Date(b.nextRenewal)) * sign;
-      }
-      if (col === 'joined') return (new Date(a.joinDate) - new Date(b.joinDate)) * sign;
-      if (col === 'balance') return ((a.balance || 0) - (b.balance || 0)) * sign;
-      if (col === 'late') return (daysLate(a) - daysLate(b)) * sign || ((a.balance || 0) - (b.balance || 0)) * sign;
-      if (col === 'visit') return ((daysAway(a) ?? -1) - (daysAway(b) ?? -1)) * sign;
-      return 0;
-    }),
+    .sort(compare),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [members, q, filter, planFilter, renewalFilter, groupFilter, floorFilter, roomFilter, roomById, sortBy]);
 
@@ -306,13 +309,13 @@ export default function Members() {
   const countWhere = (skip, fn) => (members || []).filter((m) => passes(m, skip) && fn(m)).length;
   // status tabs, like "Follow up today" on Collect
   const TABS = [
-    { id: 'all', label: 'All', dot: '#94A3B8', hint: `Everyone active, most urgent first` },
+    { id: 'all', label: 'All', dot: '#A8A29E', hint: `Everyone active, most urgent first` },
     { id: 'owing', label: 'Expired', dot: '#DC2626', hint: 'Plan ended and the fee is still unpaid' },
     { id: 'soon', label: 'Expiring', dot: '#D97706', hint: 'Plan ends in the next 7 days' },
     attendanceOn && { id: 'away', label: 'Not coming', dot: '#7C3AED', hint: 'Away 7+ days: a quick call keeps them coming' },
     { id: 'clear', label: 'Paid up', dot: '#16A34A', hint: 'Nothing due right now' },
-    (filterCounts.paused > 0 || filter === 'paused') && { id: 'paused', label: 'Paused', dot: '#64748B', hint: 'No fees while paused; the days are added back' },
-    (filterCounts.left > 0 || filter === 'left') && { id: 'left', label: 'Left', dot: '#64748B', hint: 'No longer coming; their history is kept' },
+    (filterCounts.paused > 0 || filter === 'paused') && { id: 'paused', label: 'Paused', dot: '#78716C', hint: 'No fees while paused; the days are added back' },
+    (filterCounts.left > 0 || filter === 'left') && { id: 'left', label: 'Left', dot: '#78716C', hint: 'No longer coming; their history is kept' },
   ].filter(Boolean).map((t) => ({ ...t, count: countWhere('status', inTab[t.id]) }));
   const tabHit = TABS.find((t) => t.id === filter);
   const pickTab = (id) => { setFilter(id); setSelected(new Set()); };
@@ -351,6 +354,47 @@ export default function Members() {
     { label: 'Sort by', value: sortBy, onPick: setSortBy, def: 'late_desc', options: SORT_OPTIONS.map(([value, label]) => ({ value, label })) },
   ].filter(Boolean);
   const clearSheet = () => { setPlanFilter('all'); chooseBuilding('all'); setSortBy('late_desc'); };
+
+  // phones only (design: Members filters v2): status, when the plan ends, payment, last visit, joined.
+  // Kept out of passes() so the desktop's own status tabs (Paused, Left…) are untouched.
+  const ends = (m) => (m.nextRenewal ? daysUntil(m.nextRenewal) : null);
+  const endsWithin = (n) => (m) => { const d = ends(m); return live(m) && d != null && d >= 0 && d <= n; };
+  const joinedDays = (m) => Math.floor((startOfToday - new Date(new Date(m.joinDate).toDateString())) / DAY);
+  const PH_GROUPS = [
+    { key: 'state', label: 'Status', def: 'active', options: [
+      ['active', 'Active', (m) => m.status === 'active' && !isPaused(m)],
+      ['paused', 'Paused', (m) => m.status === 'active' && isPaused(m)],
+      ['left', 'Left', (m) => m.status === 'left'],
+      ['everyone', 'Everyone', () => true],
+    ] },
+    { key: 'ends', label: 'Plan ends', options: [
+      ['all', 'Any time', () => true], ['today', 'Today', endsWithin(0)], ['d3', 'In 3 days', endsWithin(3)], ['d7', 'In 7 days', endsWithin(7)],
+      ['d15', 'In 15 days', endsWithin(15)], ['d30', 'In 30 days', endsWithin(30)], ['ended', 'Already ended', (m) => { const d = ends(m); return d != null && d < 0; }],
+    ] },
+    { key: 'pay', label: 'Payment', options: [
+      ['all', 'Any', () => true], ['owe', 'Owes money', (m) => m.balance > 0], ['late7', 'Late 7+ days', (m) => daysLate(m) >= 7],
+      ['late30', 'Late 30+ days', (m) => daysLate(m) >= 30], ['clear', 'Fully paid', (m) => (m.balance || 0) <= 0],
+    ] },
+    attendanceOn && { key: 'visit', label: 'Last visit', options: [
+      ['all', 'Any', () => true], ['today', 'Came today', (m) => m.lastVisit && daysAway(m) === 0],
+      ['a7', 'Away 7+ days', (m) => (daysAway(m) ?? 0) >= 7], ['a30', 'Away 30+ days', (m) => (daysAway(m) ?? 0) >= 30],
+      ['never', 'Never came', (m) => m.lastVisit === null],
+    ] },
+    { key: 'joined', label: 'Joined', options: [
+      ['all', 'Any time', () => true], ['w', 'This week', (m) => joinedDays(m) <= 7], ['m', 'This month', (m) => joinedDays(m) <= 30],
+      ['q', 'Last 3 months', (m) => joinedDays(m) <= 90], ['old', 'Over a year ago', (m) => joinedDays(m) > 365],
+    ] },
+  ].filter(Boolean);
+  const phDefault = Object.fromEntries(PH_GROUPS.map((g) => [g.key, g.def || 'all']));
+  const phone = {
+    groups: PH_GROUPS, value: { ...phDefault, ...ph }, set: (key, v) => setPh((p) => ({ ...p, [key]: v })),
+    // the existing building / floor / room and plan filters, and the sort
+    place: sheetGroups.filter((g) => g.label !== 'Plan' && g.label !== 'Sort by'),
+    plan: sheetGroups.find((g) => g.label === 'Plan'),
+    sort: sheetGroups.find((g) => g.label === 'Sort by'),
+    compare,
+    clear: () => { setPh({}); clearSheet(); },
+  };
 
   const chosen = filtered.filter((m) => selected.has(m._id));
   const allChosen = filtered.length > 0 && chosen.length === filtered.length;
@@ -671,7 +715,7 @@ export default function Members() {
           biz={biz} W={W} title={title} members={members} rooms={rooms || []} groups={groups || []}
           q={q} setQ={setQ} inTab={inTab} passes={passes} daysLate={daysLate} daysUntil={daysUntil}
           statusOf={statusOf} lastPaidText={lastPaidText} roomOf={roomOf} groupOf={groupOf}
-          filtersOn={sheetGroups.filter((g) => g.value !== (g.def ?? 'all')).length} onFilters={() => setFiltering(true)}
+          phone={phone}
           onAdd={() => setAdding(true)} onPay={() => setPicking(true)}
           onExport={() => download(`/businesses/${biz._id}/export/balances.csv`, `${biz.name}-${title.toLowerCase()}.csv`)}
           onFillBed={(roomId) => { setAddToRoom(roomId); setAdding(true); }}
@@ -859,7 +903,7 @@ export function MemberProfileSheet({ biz, memberId, plans, rooms = [], groups = 
         transition={{ type: 'spring', damping: 26, stiffness: 280 }}
         className="sheet-panel"
         onClick={(e) => e.stopPropagation()}>
-        {/* SECTION 1 — Dark Header (#0F172A) */}
+        {/* SECTION 1 — Dark Header (#1C1917) */}
         <div className="sheet-header">
           <div className="sheet-header-top">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -868,11 +912,11 @@ export function MemberProfileSheet({ biz, memberId, plans, rooms = [], groups = 
               </div>
               <div>
                 <h2 className="sheet-title">{member.name}</h2>
-                <div style={{ fontSize: 11.5, color: '#94A3B8', marginTop: 2 }}>
+                <div style={{ fontSize: 11.5, color: '#A8A29E', marginTop: 2 }}>
                   Joined {joinDate.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })}
                 </div>
                 <Link to={`/members/${member._id}`} onClick={onClose}
-                  style={{ display: 'inline-block', marginTop: 4, fontSize: 12, fontWeight: 600, color: '#C4B8FF', textDecoration: 'none' }}>
+                  style={{ display: 'inline-block', marginTop: 4, fontSize: 12, fontWeight: 600, color: '#F2C56E', textDecoration: 'none' }}>
                   Open full profile →
                 </Link>
               </div>
@@ -883,7 +927,7 @@ export function MemberProfileSheet({ biz, memberId, plans, rooms = [], groups = 
                 type="button"
                 className="icon-btn"
                 title="Edit member"
-                style={{ color: '#94A3B8', borderColor: 'rgba(255,255,255,0.15)' }}
+                style={{ color: '#A8A29E', borderColor: 'rgba(255,255,255,0.15)' }}
                 onClick={() => setActiveModal('edit')}>
                 <EditIcon size={14} />
               </button>
@@ -1041,6 +1085,15 @@ export function MemberProfileSheet({ biz, memberId, plans, rooms = [], groups = 
                   {plan ? `${plan.name} (${rupees(subscription?.amount ?? plan.amount)} / ${plan.cycleDays}d${subscription?.amount ? ', custom' : ''})` : 'Standard'}
                 </span>
               </div>
+
+              {biz.type !== 'hostel' && groups.length > 0 && (
+                <div className="sheet-contact-item">
+                  <span className="sheet-contact-label">
+                    <TagIcon size={14} /> {words(biz.type).group}
+                  </span>
+                  <ChangeGroup member={member} groups={groups} required={biz.type === 'tuition'} />
+                </div>
+              )}
 
               {rooms.length > 0 && (
                 <div className="sheet-contact-item">
@@ -1452,8 +1505,11 @@ const sortRooms = (rooms, groups = []) => {
 
 // The "Add member / tenant" popup, shared by the Members page and the Rooms board
 // initial: name / phone / planId to start with (e.g. from an enquiry)
-export function AddMemberModal({ biz, plans, groups, rooms, roomId, initial, onClose, onAdded }) {
+export function AddMemberModal({ biz, plans, groups: givenGroups, rooms, roomId, initial, onClose, onAdded }) {
   const qc = useQueryClient();
+  const needsBatch = biz.type === 'tuition'; // a tuition student always sits in a batch
+  const [made, setMade] = useState(null); // a batch created right here, before the first student
+  const groups = made ? [...givenGroups.filter((g) => g._id !== made._id), made] : givenGroups;
   const add = useMutation({
     mutationFn: async (form) => {
       const member = await api(`/businesses/${biz._id}/members`, { method: 'POST', body: form });
@@ -1497,21 +1553,77 @@ export function AddMemberModal({ biz, plans, groups, rooms, roomId, initial, onC
           </div>
         )}
 
-        <AddMemberForm plans={plans} groups={groups} rooms={rooms} roomId={roomId} initial={initial}
-          onClose={onClose} onSubmit={(f) => add.mutate(f)} busy={add.isPending} />
+        {needsBatch && !groups.length ? (
+          <FirstBatch biz={biz} onMade={(g) => { setMade(g); qc.invalidateQueries({ queryKey: ['groups', biz._id] }); }} onClose={onClose} />
+        ) : (
+          <AddMemberForm plans={plans} groups={groups} rooms={rooms} roomId={roomId} initial={initial} requireGroup={needsBatch}
+            onClose={onClose} onSubmit={(f) => add.mutate(f)} busy={add.isPending} />
+        )}
       </motion.div>
     </div>
   );
 }
 
-function AddMemberForm({ plans, groups, rooms, roomId, initial, busy, onClose, onSubmit }) {
+// The batch / group a member is in, changed in place from the profile
+function ChangeGroup({ member, groups, required }) {
+  const qc = useQueryClient();
+  const current = String(member.groupId?._id || member.groupId || '');
+  const save = useMutation({
+    mutationFn: (groupId) => api(`/members/${member._id}`, { method: 'PATCH', body: { groupId: groupId || null } }),
+    onSuccess: () => qc.invalidateQueries(),
+  });
+  return (
+    <select className="sheet-group-select" value={save.isPending ? save.variables : current} disabled={save.isPending}
+      aria-label="Batch" onChange={(e) => save.mutate(e.target.value)}>
+      {(!required || !current) && <option value="">{required ? 'Pick one…' : 'None'}</option>}
+      {groups.map((g) => <option key={g._id} value={g._id}>{g.name}</option>)}
+    </select>
+  );
+}
+
+// Tuition with no batches yet: students go into a batch, so make the first one here
+function FirstBatch({ biz, onMade, onClose }) {
+  const [name, setName] = useState('');
+  const make = useMutation({
+    mutationFn: (n) => api(`/businesses/${biz._id}/groups`, { method: 'POST', body: { name: n } }),
+    onSuccess: onMade,
+  });
+  const ideas = ['Class 10 · 5 PM', 'Class 12 Science', 'Morning batch'];
+  return (
+    <form className="fb" onSubmit={(e) => { e.preventDefault(); if (name.trim()) make.mutate(name.trim()); }}>
+      <div className="fb-hero">
+        <span className="fb-icon" aria-hidden="true"><TagIcon size={18} /></span>
+        <div>
+          <b>First, create a batch</b>
+          <p>Every student sits in a batch, like a class or a timing. Attendance is then taken batch by batch.</p>
+        </div>
+      </div>
+      <Field label="Batch name *" icon={TagIcon}>
+        <input autoFocus placeholder="e.g. Class 10, 5 PM" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />
+      </Field>
+      <div className="fb-ideas" aria-label="Ideas">
+        {ideas.map((i) => <button key={i} type="button" className="fb-idea" onClick={() => setName(i)}>{i}</button>)}
+      </div>
+      {make.error && <p className="small red-text">{make.error.message}</p>}
+      <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+        <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
+        <button className="btn" disabled={!name.trim() || make.isPending}>
+          <CheckIcon size={15} /> {make.isPending ? 'Creating…' : 'Create batch & continue'}
+        </button>
+      </div>
+      <p className="small muted" style={{ margin: '10px 0 0' }}>You can add more batches any time in Setup.</p>
+    </form>
+  );
+}
+
+function AddMemberForm({ plans, groups, rooms, roomId, initial, requireGroup = false, busy, onClose, onSubmit }) {
   const w = words(useBiz().type);
   const chosenRoom = roomId && rooms.find((r) => r._id === roomId);
   const [form, setForm] = useState({
     name: initial?.name || '',
     phone: initial?.phone || '',
     planId: initial?.planId || plans[0]?._id || '',
-    groupId: (chosenRoom && String(chosenRoom.groupId?._id || chosenRoom.groupId || '')) || groups[0]?._id || '',
+    groupId: initial?.groupId || (chosenRoom && String(chosenRoom.groupId?._id || chosenRoom.groupId || '')) || groups[0]?._id || '',
     roomId: roomId || rooms.find((r) => r.occupied < r.capacity)?._id || '', // the bed they tapped, else the first room with space
     startDate: new Date().toISOString().slice(0, 10),
   });
@@ -1542,6 +1654,7 @@ function AddMemberForm({ plans, groups, rooms, roomId, initial, busy, onClose, o
       errs.phone = 'Phone must be exactly 10 digits';
     }
     if (plans.length > 0 && !form.planId) errs.planId = 'Please pick a plan';
+    if (requireGroup && !form.groupId) errs.groupId = `Pick a ${w.group.toLowerCase()}`;
     if (!form.startDate) errs.startDate = 'Start date is required';
     if (selectedPlan && (!Number.isInteger(rentNumber) || rentNumber < 1)) errs.rent = 'Enter the amount in whole rupees';
     setErrors(errs);
@@ -1613,14 +1726,15 @@ function AddMemberForm({ plans, groups, rooms, roomId, initial, busy, onClose, o
 
         {groups.length > 0 && (
           <div>
-            <Field label={w.group} icon={TagIcon}>
+            <Field label={requireGroup ? `${w.group} *` : w.group} icon={TagIcon}>
               <select value={form.groupId} onChange={(e) => setForm({ ...form, groupId: e.target.value })}>
-                <option value="">None</option>
+                {!requireGroup && <option value="">None</option>}
                 {groups.map((g) => (
                   <option key={g._id} value={g._id}>{g.name}</option>
                 ))}
               </select>
             </Field>
+            {errors.groupId && <span className="small red-text" style={{ marginTop: 3, display: 'block' }}>{errors.groupId}</span>}
           </div>
         )}
 

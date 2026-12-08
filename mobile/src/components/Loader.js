@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, Animated, Easing, StyleSheet, AccessibilityInfo, SafeAreaView, ScrollView } from 'react-native';
+import { View, Text, Animated, Easing, StyleSheet, AccessibilityInfo, ScrollView } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { BRAND_IMAGES } from './Logo';
 import TopBar from './TopBar';
@@ -107,7 +108,7 @@ export function Skeleton({ height = 16, width = '100%', radius = 8, style }) {
         <Animated.View
           style={{
             position: 'absolute', top: 0, bottom: 0, width: w * 0.6,
-            backgroundColor: theme.isDark ? 'rgba(124, 102, 255, 0.10)' : 'rgba(255, 255, 255, 0.75)',
+            backgroundColor: theme.isDark ? 'rgba(217, 138, 11, 0.10)' : 'rgba(255, 255, 255, 0.75)',
             transform: [{ translateX: x }],
           }}
         />
@@ -141,7 +142,7 @@ export function ScreenSkeleton({ navigation, kind = 'list' }) {
     </View>
   );
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }} accessibilityLabel="Loading" accessibilityRole="progressbar">
+    <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.colors.background }} accessibilityLabel="Loading" accessibilityRole="progressbar">
       <TopBar navigation={navigation} />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }} scrollEnabled={false}>
         <Skeleton width={kind === 'dashboard' ? 90 : 130} height={24} />
@@ -213,7 +214,7 @@ export function ScreenSkeleton({ navigation, kind = 'list' }) {
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center', justifyContent: 'center', gap: 14, paddingVertical: 40, paddingHorizontal: 16 },
   page: { flex: 1 },
-  ring: { alignItems: 'center', justifyContent: 'center', shadowColor: '#3D27B8', shadowOpacity: 0.25, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 4 },
+  ring: { alignItems: 'center', justifyContent: 'center', shadowColor: '#7A4405', shadowOpacity: 0.25, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 4 },
   arc: { position: 'absolute', borderWidth: 3.5, borderColor: 'transparent' },
   labelRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 3 },
   label: { fontSize: 14, fontWeight: '500', marginRight: 2 },

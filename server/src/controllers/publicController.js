@@ -46,6 +46,7 @@ export async function postCheckin(req, res, next) {
     const biz = req.params.token && await Business.findOne({ checkinToken: req.params.token });
     if (!biz) return res.status(404).json({ error: 'this check-in code is no longer valid' });
     if (biz.attendanceEnabled === false || biz.status === 'suspended') return res.status(404).json({ error: 'check-in is turned off at the moment' });
+    if (biz.writeEnabled === false) return res.status(403).json({ error: 'check-in is disabled while this business is in view-only mode' });
     const key = phoneKey(req.body?.phone);
     if (key.length !== 10) return res.status(400).json({ error: 'enter your 10-digit mobile number' });
 

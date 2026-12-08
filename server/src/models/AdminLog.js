@@ -8,7 +8,12 @@ const adminLogSchema = new Schema({
   adminId: ref('User'),
   action: {
     type: String,
-    enum: ['suspend_business', 'resume_business', 'note_business', 'suspend_owner', 'resume_owner', 'reset_password'],
+    enum: [
+      'suspend_business', 'resume_business', 'note_business',
+      'suspend_owner', 'resume_owner', 'reset_password',
+      'disable_write', 'enable_write', 'disable_owner_write', 'enable_owner_write',
+      'addon_on', 'addon_off', 'create_account',
+    ],
     required: true,
   },
   businessId: ref('Business'),

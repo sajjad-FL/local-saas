@@ -53,13 +53,13 @@ export default class ErrorBoundary extends React.Component {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0B0F19',
+    backgroundColor: '#0F0B07',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
   },
   card: {
-    backgroundColor: '#1E293B',
+    backgroundColor: '#2B2118',
     borderRadius: 12,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
@@ -83,19 +83,19 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#F8FAFC',
+    color: '#FDFAF4',
     marginBottom: 8,
     textAlign: 'center',
   },
   message: {
     fontSize: 13,
-    color: '#94A3B8',
+    color: '#A8A29E',
     textAlign: 'center',
     marginBottom: 20,
     lineHeight: 18,
   },
   button: {
-    backgroundColor: '#5B3DF5',
+    backgroundColor: '#A8600A',
     paddingHorizontal: 20,
     paddingVertical: 10,
     borderRadius: 8,

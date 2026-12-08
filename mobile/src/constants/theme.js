@@ -45,19 +45,30 @@ export const BIZ_CONFIG = {
     accentDark: '#A78BFA',
     gradient: ['#8B5CF6', '#6D28D9'],
   },
+  shop: {
+    label: 'Shop / Retail',
+    desc: 'Sales, stock, customers & reviews',
+    icon: 'storefront-outline',
+    badge: 'SHOP',
+    softLight: '#FFF1F2',
+    accentLight: '#E11D48',
+    softDark: 'rgba(225, 29, 72, 0.16)',
+    accentDark: '#FB7185',
+    gradient: ['#F43F5E', '#BE123C'],
+  },
 };
 
 export const getTheme = (isDark = false) => {
   return {
     isDark,
     colors: {
-      // Primary brand green
-      // LocalSaaS purple for buttons, links and active items; paid / collected stays success green
-      primary: isDark ? '#7C66FF' : '#5B3DF5',
-      primaryHover: isDark ? '#6A52FF' : '#4A2EE6',
-      primaryDark: isDark ? '#C4B8FF' : '#3D27B8',
-      primarySoft: isDark ? 'rgba(124, 102, 255, 0.16)' : '#F1EEFF',
-      primaryBorder: isDark ? 'rgba(124, 102, 255, 0.35)' : '#D9D2FE',
+      // Quivom cream & gold theme (same tokens as web styles.css, from design/quivom-assets)
+      // Bronze for buttons, links and active items; paid / collected stays success green
+      primary: isDark ? '#B36B0B' : '#A8600A',
+      primaryHover: isDark ? '#C47C10' : '#8C4F06',
+      primaryDark: isDark ? '#F2C56E' : '#7A4405',
+      primarySoft: isDark ? 'rgba(217, 138, 11, 0.16)' : '#FBF0DC',
+      primaryBorder: isDark ? 'rgba(217, 138, 11, 0.35)' : '#F0D9AE',
 
       // Amber / Warning / Due soon
       warning: '#F59E0B',
@@ -72,7 +83,13 @@ export const getTheme = (isDark = false) => {
       dangerBorder: isDark ? 'rgba(239, 68, 68, 0.3)' : '#FECACA',
 
       // Success
-      success: '#10B981',
+      success: '#1E8E4E',
+
+      // Brand gold + espresso (from design/quivom-assets)
+      gold: '#D98A0B',
+      goldSoft: isDark ? 'rgba(217, 138, 11, 0.14)' : '#FBEBCB',
+      espresso: '#2A1A0B',
+      goldGradient: ['#BD720B', '#8E4E05'],
       successDark: isDark ? '#34D399' : '#059669',
       successSoft: isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5',
       successBorder: isDark ? 'rgba(16, 185, 129, 0.3)' : '#A7F3D0',
@@ -97,37 +114,42 @@ export const getTheme = (isDark = false) => {
       // UPI
       upi: '#5A31F4',
 
+      // money amounts, exactly as the web shows them (--mx-green / --mx-red / --mx-amber)
+      moneyGreen: isDark ? '#34D399' : '#066B3F',
+      moneyRed: isDark ? '#F87171' : '#B42318',
+      moneyAmber: isDark ? '#FBBF24' : '#B45309',
+
       // Surfaces & Backgrounds matching web styles.css
-      // Web Light: --bg: #F8FAFC, --card-bg: #FFFFFF, --bg-subtle: #F1F5F9
-      // Web Dark:  --bg: #0B0F19, --card-bg: #1E293B, --bg-subtle: #131B2E
-      background: isDark ? '#0B0F19' : '#F1F5F9',
-      card: isDark ? '#1E293B' : '#FFFFFF',
-      cardSubtle: isDark ? '#131B2E' : '#F6F8FB',
-      surface: isDark ? '#1E293B' : '#FFFFFF',
-      surfaceHover: isDark ? '#26334D' : '#F8FAFC',
+      // Web Light: --bg: #FDFAF4, --card-bg: #FFFFFF, --bg-subtle: #F7F0E3
+      // Web Dark:  --bg: #0F0B07, --card-bg: #1C1917, --bg-subtle: #17110B
+      background: isDark ? '#0F0B07' : '#F7F0E3',
+      card: isDark ? '#1C1917' : '#FFFFFF',
+      cardSubtle: isDark ? '#17110B' : '#FAF5EB',
+      surface: isDark ? '#1C1917' : '#FFFFFF',
+      surfaceHover: isDark ? '#2E2318' : '#FDFAF4',
 
       // Borders (Strictly 1px, no heavy shadows)
-      border: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
-      borderSubtle: isDark ? 'rgba(255, 255, 255, 0.05)' : '#EEF2F6',
-      borderSolid: isDark ? '#334155' : '#E2E8F0',
+      border: isDark ? 'rgba(240, 200, 140, 0.10)' : '#EFE4D2',
+      borderSubtle: isDark ? 'rgba(240, 200, 140, 0.06)' : '#F3EBDD',
+      borderSolid: isDark ? '#44403C' : '#EFE4D2',
 
       // Typography Colors matching web styles.css
-      // Web Light: --text: #0F172A, --text-2: #334155, --text-3: #64748B, --text-muted: #94A3B8
-      // Web Dark:  --text: #F8FAFC, --text-2: #E2E8F0, --text-3: #94A3B8, --text-muted: #64748B
-      text: isDark ? '#F8FAFC' : '#0F172A',
-      textSecondary: isDark ? '#E2E8F0' : '#334155',
-      textMuted: isDark ? '#94A3B8' : '#5B6B80',
-      textSubtle: isDark ? '#64748B' : '#8492A6',
+      // Web Light: --text: #1C1917, --text-2: #44403C, --text-3: #78716C, --text-muted: #A8A29E
+      // Web Dark:  --text: #FDFAF4, --text-2: #EFE4D2, --text-3: #A8A29E, --text-muted: #78716C
+      text: isDark ? '#FDFAF4' : '#1C1917',
+      textSecondary: isDark ? '#EFE4D2' : '#44403C',
+      textMuted: isDark ? '#A8A29E' : '#78716C',
+      textSubtle: isDark ? '#78716C' : '#8F877E',
 
       // Form inputs
-      inputBg: isDark ? '#131B2E' : '#FFFFFF',
+      inputBg: isDark ? '#17110B' : '#FFFFFF',
       inputBorder: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.12)',
 
       // Bottom Navigation Tab Bar matching web .tabs
-      tabBarBg: isDark ? '#1E293B' : '#FFFFFF',
-      tabBarBorder: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.08)',
-      tabActive: isDark ? '#7C66FF' : '#5B3DF5',
-      tabInactive: isDark ? '#94A3B8' : '#64748B',
+      tabBarBg: isDark ? '#1C1917' : '#FFFFFF',
+      tabBarBorder: isDark ? 'rgba(240, 200, 140, 0.10)' : 'rgba(0, 0, 0, 0.08)',
+      tabActive: isDark ? '#B36B0B' : '#A8600A',
+      tabInactive: isDark ? '#A8A29E' : '#78716C',
 
       // Business Types dictionary configured for current theme
       biz: {
@@ -166,6 +188,15 @@ export const getTheme = (isDark = false) => {
           icon: BIZ_CONFIG.hostel.icon,
           badge: BIZ_CONFIG.hostel.badge,
           gradient: BIZ_CONFIG.hostel.gradient,
+        },
+        shop: {
+          accent: isDark ? BIZ_CONFIG.shop.accentDark : BIZ_CONFIG.shop.accentLight,
+          soft: isDark ? BIZ_CONFIG.shop.softDark : BIZ_CONFIG.shop.softLight,
+          label: BIZ_CONFIG.shop.label,
+          desc: BIZ_CONFIG.shop.desc,
+          icon: BIZ_CONFIG.shop.icon,
+          badge: BIZ_CONFIG.shop.badge,
+          gradient: BIZ_CONFIG.shop.gradient,
         },
       },
     },

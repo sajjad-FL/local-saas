@@ -6,13 +6,14 @@ import {
   ScrollView,
   TouchableOpacity,
   RefreshControl,
-  SafeAreaView,
   Linking,
   Alert,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useBiz } from '../../context/BizContext';
 import { useTheme } from '../../context/ThemeContext';
 import { api, rupees, waLink } from '../../api/api';
+import { refreshAll } from '../../api/queryClient';
 import { words } from '../../constants/wording';
 import { tint } from '../../constants/theme';
 import TopBar from '../../components/TopBar';
@@ -42,7 +43,7 @@ const STATUS = {
   new: { label: 'New', dot: '#2563EB' },
   follow_up: { label: 'Following up', dot: '#D97706' },
   joined: { label: 'Joined', dot: '#16A34A' },
-  lost: { label: 'Not interested', dot: '#64748B' },
+  lost: { label: 'Not interested', dot: '#78716C' },
 };
 const SOURCES = { walk_in: 'Walk-in', call: 'Phone call', whatsapp: 'WhatsApp', instagram: 'Instagram', referral: 'Referred by someone', other: 'Other' };
 const isOpen = (e) => e.status === 'new' || e.status === 'follow_up';
@@ -53,7 +54,7 @@ const VIEWS = {
   today: { tab: 'Call today', dot: '#D97706', fn: (e) => isOpen(e) && e.followUpOn && dayDiff(e.followUpOn) === 0, empty: 'Nobody to call back today.' },
   overdue: { tab: 'Missed', dot: '#DC2626', fn: (e) => isOpen(e) && e.followUpOn && dayDiff(e.followUpOn) < 0, empty: 'No missed call-backs. Nice.' },
   joined: { tab: 'Joined', dot: '#16A34A', fn: (e) => e.status === 'joined', empty: 'Nobody has joined from an enquiry yet.' },
-  lost: { tab: 'Not interested', dot: '#64748B', fn: (e) => e.status === 'lost', empty: 'Nobody marked not interested.' },
+  lost: { tab: 'Not interested', dot: '#78716C', fn: (e) => e.status === 'lost', empty: 'Nobody marked not interested.' },
 };
 
 const followText = (e) => {
@@ -108,7 +109,7 @@ export default function EnquiriesScreen({ navigation, route }) {
     }
   }, [route?.params?.add, navigation]);
 
-  const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
+  const onRefresh = async () => { setRefreshing(true); await refreshAll(); await load(); setRefreshing(false); };
 
   const patch = async (id, body) => {
     try {
@@ -151,7 +152,6 @@ export default function EnquiriesScreen({ navigation, route }) {
 
   const hello = (e) => `Hi ${e.name}, thanks for asking about ${biz?.name}.${e.planId ? ` The ${e.planId.name} plan is ${rupees(e.planId.amount)}.` : ''} Would you like to come in for a visit?`;
   const count = (fn) => list0.filter(fn).length;
-  const monthName = now.toLocaleDateString('en-IN', { month: 'long' });
   const monthIn = list0.filter((e) => thisMonth(e.createdAt));
   const monthJoined = monthIn.filter((e) => e.status === 'joined').length;
   const nToday = count(VIEWS.today.fn), nMissed = count(VIEWS.overdue.fn), nOpen = count(isOpen);
@@ -160,7 +160,7 @@ export default function EnquiriesScreen({ navigation, route }) {
   if (!all && loadError) {
     const missing = loadError.status === 404;
     return (
-      <SafeAreaView style={[styles.safe, { backgroundColor: c.background }]}>
+      <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safe, { backgroundColor: c.background }]}>
         <TopBar title="Enquiries" navigation={navigation} />
         <View style={{ padding: 16 }}>
           <Card style={{ alignItems: 'center', paddingVertical: 32 }}>
@@ -178,7 +178,7 @@ export default function EnquiriesScreen({ navigation, route }) {
   if (!all) return <ScreenSkeleton navigation={navigation} />;
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: c.background }]}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safe, { backgroundColor: c.background }]}>
       <TopBar title="Enquiries" navigation={navigation} />
       <ScrollView
         contentContainerStyle={styles.scroll}
@@ -206,11 +206,11 @@ export default function EnquiriesScreen({ navigation, route }) {
         ) : (
           <>
             {/* 2. the four numbers in one slim strip (tap one to show that list) */}
-            <NumberStrip items={[
-              { label: 'Call today', value: String(nToday), ink: nToday ? c.warningDark : undefined, on: curView === 'today', onPress: () => setView('today') },
-              { label: 'Missed', value: String(nMissed), ink: nMissed ? c.dangerDark : undefined, on: curView === 'overdue', onPress: () => setView('overdue') },
+            <NumberStrip big items={[
+              { label: 'Call', value: String(nToday), on: curView === 'today', onPress: () => setView('today') },
+              { label: 'Missed', value: String(nMissed), ink: nMissed ? c.moneyRed : undefined, on: curView === 'overdue', onPress: () => setView('overdue') },
               { label: 'Open', value: String(nOpen), on: curView === 'open', onPress: () => setView('open') },
-              { label: `Joined · ${monthName.slice(0, 3)}`, value: String(monthJoined), ink: monthJoined ? c.successDark : undefined, on: curView === 'joined', onPress: () => setView('joined') },
+              { label: 'Joined', value: String(monthJoined), on: curView === 'joined', onPress: () => setView('joined') },
             ]} />
 
             {/* 3. search + filter, chips, one line per person */}
@@ -251,9 +251,8 @@ export default function EnquiriesScreen({ navigation, route }) {
                 })}
                 {list.length === 0 && <Text style={[styles.none, { color: c.textMuted }]}>{q ? `Nobody matches “${q}”.` : VIEWS[curView].empty}</Text>}
               </View>
-              {list.length > 0 && <ColorKey items={[['Missed', 'late'], ['Call today', 'due'], ['Later', 'none']]} />}
+              {list.length > 0 && <ColorKey items={[['Missed', 'late'], ['Call today', 'due'], ['Joined', 'paid']]} />}
             </ListCard>
-            <Text style={[styles.foot, { color: c.textMuted }]}>Tap a name to edit, call, or mark them joined</Text>
           </>
         )}
       </ScrollView>
@@ -379,7 +378,7 @@ function EnquiryModal({ biz, plans, enquiry, canDelete, onDelete, onJoined, onSa
       <View style={styles.modalActions}>
         {enquiry && canDelete ? (
           <TouchableOpacity onPress={onDelete} style={[styles.round, { borderColor: c.dangerBorder }]} accessibilityLabel="Delete enquiry">
-            <Icon name="trash-outline" size={16} color={c.dangerDark} />
+            <Icon name="trash-outline" size={16} color={c.moneyRed} />
           </TouchableOpacity>
         ) : null}
         <View style={{ flex: 1 }} />

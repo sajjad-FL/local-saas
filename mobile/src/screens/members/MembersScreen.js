@@ -8,16 +8,17 @@ import {
   TouchableOpacity,
   Pressable,
   RefreshControl,
-  SafeAreaView,
   Linking,
   Modal as RNModal,
   KeyboardAvoidingView,
   Platform,
   Alert,
 } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useBiz } from '../../context/BizContext';
 import { useTheme } from '../../context/ThemeContext';
 import { api, rupees, waLink, remindMsg } from '../../api/api';
+import { refreshAll } from '../../api/queryClient';
 import { downloadFile } from '../../api/download';
 import { words } from '../../constants/wording';
 import Icon from '../../components/Icon';
@@ -105,7 +106,7 @@ export default function MembersScreen({ navigation, route }) {
   useEffect(() => navigation.addListener('focus', () => { load(); }), [navigation, load]);
   useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(null), 8000); return () => clearTimeout(t); }, [toast]);
 
-  const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
+  const onRefresh = async () => { setRefreshing(true); await refreshAll(); await load(); setRefreshing(false); };
 
   // ---- who is in which tab ----
   const isPaused = (m) => m.subscription?.status === 'paused';
@@ -115,9 +116,9 @@ export default function MembersScreen({ navigation, route }) {
   const isPaid = (m) => active(m) && m.balance <= 0 && !isSoon(m) && !isPaused(m);
   const isAll = (m) => m.status !== 'left';
   const TABS = [
-    { id: 'owe', label: 'Owe', fn: isOwe, ink: c.dangerDark },
-    { id: 'soon', label: 'Due soon', fn: isSoon, ink: c.warningDark },
-    { id: 'paid', label: 'Paid', fn: isPaid, ink: c.successDark },
+    { id: 'owe', label: 'Owe', fn: isOwe, ink: c.moneyRed },
+    { id: 'soon', label: 'Due soon', fn: isSoon, ink: c.moneyAmber },
+    { id: 'paid', label: 'Paid', fn: isPaid, ink: c.moneyGreen },
     { id: 'all', label: 'All', fn: isAll, ink: c.text },
   ];
 
@@ -187,9 +188,9 @@ export default function MembersScreen({ navigation, route }) {
 
   // ---- colours ----
   const tone = {
-    red: { bg: dark ? 'rgba(248,113,113,0.14)' : '#FEF1F0', ink: c.dangerDark },
-    amber: { bg: dark ? 'rgba(251,191,36,0.14)' : '#FFF6E5', ink: c.warningDark },
-    green: { bg: dark ? 'rgba(52,211,153,0.12)' : '#ECFDF3', ink: c.successDark },
+    red: { bg: dark ? 'rgba(248,113,113,0.14)' : '#FEF1F0', ink: c.moneyRed },
+    amber: { bg: dark ? 'rgba(251,191,36,0.14)' : '#FFF6E5', ink: c.moneyAmber },
+    green: { bg: dark ? 'rgba(52,211,153,0.12)' : '#ECFDF3', ink: c.moneyGreen },
     grey: { bg: dark ? 'rgba(148,163,184,0.14)' : '#EEF1F6', ink: c.textMuted },
   };
   const line = dark ? 'rgba(255,255,255,0.08)' : '#E7E9F0';
@@ -197,7 +198,7 @@ export default function MembersScreen({ navigation, route }) {
   const rightSide = (m) => {
     if (m.balance > 0) {
       const late = daysLate(m);
-      return { amount: rupees(m.balance), amtInk: c.dangerDark, chip: late > 0 ? `${late} day${late === 1 ? '' : 's'} late` : 'due today', chipTone: late >= 7 ? 'red' : 'amber' };
+      return { amount: rupees(m.balance), amtInk: c.moneyRed, chip: late > 0 ? `${late} day${late === 1 ? '' : 's'} late` : 'due today', chipTone: late >= 7 ? 'red' : 'amber' };
     }
     if (isSoon(m)) {
       const d = daysUntil(m.nextRenewal);
@@ -205,7 +206,7 @@ export default function MembersScreen({ navigation, route }) {
     }
     if (isPaused(m)) return { amount: 'Paused', amtInk: c.textMuted, chip: 'no fees', chipTone: 'grey' };
     const d = m.nextRenewal ? daysUntil(m.nextRenewal) : null;
-    return { amount: m.balance < 0 ? `+${rupees(-m.balance)}` : 'Paid', amtInk: c.successDark, chip: d != null && d > 0 ? `next in ${d} days` : 'paid up', chipTone: 'green' };
+    return { amount: m.balance < 0 ? `+${rupees(-m.balance)}` : 'Paid', amtInk: c.moneyGreen, chip: d != null && d > 0 ? `next in ${d} days` : 'paid up', chipTone: 'green' };
   };
   const where = (m) => {
     const r = roomOf(m);
@@ -214,7 +215,7 @@ export default function MembersScreen({ navigation, route }) {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: c.background }]}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safe, { backgroundColor: c.background }]}>
       <TopBar title={Title} navigation={navigation} />
       <ScrollView
         contentContainerStyle={styles.scroll}
@@ -236,12 +237,12 @@ export default function MembersScreen({ navigation, route }) {
 
         {/* 2. the four numbers in one slim strip */}
         <NumberStrip items={[
-          { label: 'Collected', value: collected == null ? '…' : rupees(collected), ink: c.successDark },
-          { label: 'To collect', value: rupees(owedNow), ink: owedNow ? c.dangerDark : undefined },
+          { label: 'Collected', value: collected == null ? '…' : rupees(collected), ink: c.moneyGreen },
+          { label: 'To collect', value: rupees(owedNow), ink: owedNow ? c.moneyRed : undefined },
           { label: Title, value: String(all.filter(isAll).length) },
           isHostel && rooms.length > 0
             ? { label: 'Beds filled', value: `${rooms.reduce((s, r) => s + Math.min(r.occupied || 0, r.capacity), 0)}/${rooms.reduce((s, r) => s + r.capacity, 0)}` }
-            : { label: 'Due soon', value: String(all.filter(isSoon).length), ink: all.some(isSoon) ? c.warningDark : undefined },
+            : { label: 'Due soon', value: String(all.filter(isSoon).length), ink: all.some(isSoon) ? c.moneyAmber : undefined },
         ]} />
 
         {/* 3. search + filter, chips, one line per person */}
@@ -296,7 +297,7 @@ export default function MembersScreen({ navigation, route }) {
                   onPress={() => (picking ? togglePick(m._id) : navigation.navigate('MemberDetail', { id: m._id }))}
                   onLongPress={() => { setPicking(true); setPicked(new Set([m._id])); }}
                   left={picking ? (
-                    <View style={[styles.box, { borderColor: on ? c.primary : '#CBD5E1', backgroundColor: on ? c.primary : 'transparent' }]}>
+                    <View style={[styles.box, { borderColor: on ? c.primary : '#D6D3D1', backgroundColor: on ? c.primary : 'transparent' }]}>
                       {on ? <Icon name="checkmark" size={14} color="#fff" /> : null}
                     </View>
                   ) : null}
@@ -307,7 +308,7 @@ export default function MembersScreen({ navigation, route }) {
                   sub={where(m)}
                   amount={r.amount}
                   amountInk={r.amtInk}
-                  amountSub={owes ? 'owes' : soon ? 'due' : r.amtInk === c.successDark ? 'paid' : ''}
+                  amountSub={owes ? 'owes' : soon ? 'due' : r.amtInk === c.moneyGreen ? 'paid' : ''}
                   button={picking ? null
                     : owes && canAdd && active(m) ? { label: 'Collect', primary: true, onPress: () => setSheet({ m, amt: m.balance, mode: 'upi' }) }
                     : soon && m.phone && active(m) ? { label: 'Remind', icon: 'logo-whatsapp', onPress: () => Linking.openURL(waLink(m.phone, renewMsg(m))) }
@@ -375,7 +376,7 @@ export default function MembersScreen({ navigation, route }) {
           <View style={styles.toastTick}><Icon name="checkmark" size={15} color="#fff" /></View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }} numberOfLines={1}>{rupees(toast.amt)} from {toast.m.name}</Text>
-            <Text style={{ color: '#94A3B8', fontSize: 12 }}>{toast.left > 0 ? `${rupees(toast.left)} still due` : 'Paid in full'} · {MODE_NAME[toast.mode]}</Text>
+            <Text style={{ color: '#A8A29E', fontSize: 12 }}>{toast.left > 0 ? `${rupees(toast.left)} still due` : 'Paid in full'} · {MODE_NAME[toast.mode]}</Text>
           </View>
           {toast.m.phone ? (
             <TouchableOpacity
@@ -389,7 +390,7 @@ export default function MembersScreen({ navigation, route }) {
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity onPress={() => setToast(null)} accessibilityLabel="Close" style={{ padding: 4 }}>
-            <Icon name="close" size={15} color="#94A3B8" />
+            <Icon name="close" size={15} color="#A8A29E" />
           </TouchableOpacity>
         </View>
       )}
@@ -421,6 +422,7 @@ export default function MembersScreen({ navigation, route }) {
 // Collect: a bottom sheet, three taps (how much, how they paid, save)
 export function CollectSheet({ sheet, setSheet, room, late, theme, tone, onDone }) {
   const c = theme.colors;
+  const insets = useSafeAreaInsets(); // keep the buttons above the gesture bar
   const dark = theme.isDark;
   const { m, amt, mode } = sheet;
   const [custom, setCustom] = useState('');
@@ -449,10 +451,10 @@ export function CollectSheet({ sheet, setSheet, room, late, theme, tone, onDone 
   };
 
   return (
-    <RNModal visible transparent animationType="slide" onRequestClose={() => setSheet(null)}>
+    <RNModal visible transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => setSheet(null)}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <Pressable style={styles.sheetScrim} onPress={() => setSheet(null)} />
-        <View style={[styles.sheet, { backgroundColor: c.card }]}>
+        <View style={[styles.sheet, { backgroundColor: c.card, paddingBottom: 24 + insets.bottom }]}>
           <View style={styles.grip} />
           <View style={styles.sheetHead}>
             {room ? (
@@ -463,7 +465,7 @@ export function CollectSheet({ sheet, setSheet, room, late, theme, tone, onDone 
             ) : <Avatar name={m.name} size={42} />}
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={{ color: c.text, fontSize: 16, fontWeight: '800' }} numberOfLines={1}>Collect from {m.name.split(' ')[0]}</Text>
-              <Text style={{ color: c.dangerDark, fontSize: 12.5, fontWeight: '600' }}>Owes {rupees(m.balance)}{late > 0 ? ` · ${late} day${late === 1 ? '' : 's'} late` : ''}</Text>
+              <Text style={{ color: c.moneyRed, fontSize: 12.5, fontWeight: '600' }}>Owes {rupees(m.balance)}{late > 0 ? ` · ${late} day${late === 1 ? '' : 's'} late` : ''}</Text>
             </View>
             <TouchableOpacity accessibilityLabel="Close" onPress={() => setSheet(null)} style={[styles.sheetX, { backgroundColor: tone.grey.bg }]}>
               <Icon name="close" size={16} color={c.textSecondary} />
@@ -565,16 +567,16 @@ const styles = StyleSheet.create({
   fill: { height: 38, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, justifyContent: 'center' },
   empty: { padding: 24, borderRadius: 16, borderWidth: 1, borderStyle: 'dashed' },
   tip: { textAlign: 'center', fontSize: 12, opacity: 0.8 },
-  bottom: { position: 'absolute', left: 12, right: 12, bottom: 12, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, paddingLeft: 14, borderRadius: 18, borderWidth: 1, shadowColor: '#0F172A', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
+  bottom: { position: 'absolute', left: 12, right: 12, bottom: 12, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, paddingLeft: 14, borderRadius: 18, borderWidth: 1, shadowColor: '#1C1917', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
   remindAll: { height: 44, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#16A34A', flexDirection: 'row', alignItems: 'center', gap: 6 },
-  toast: { position: 'absolute', left: 12, right: 12, top: 12, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 16, backgroundColor: '#0F172A', shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 10 },
+  toast: { position: 'absolute', left: 12, right: 12, top: 12, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 16, backgroundColor: '#1C1917', shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 10 },
   toastTick: { width: 28, height: 28, borderRadius: 14, backgroundColor: '#16A34A', alignItems: 'center', justifyContent: 'center' },
   toastGo: { height: 36, paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#22C55E', flexDirection: 'row', alignItems: 'center', gap: 5 },
-  menuScrim: { flex: 1, backgroundColor: 'rgba(15,23,42,0.25)', alignItems: 'flex-end', paddingTop: 120, paddingRight: 16 },
-  menu: { width: 240, borderRadius: 16, borderWidth: 1, padding: 6, shadowColor: '#0F172A', shadowOpacity: 0.16, shadowRadius: 16, shadowOffset: { width: 0, height: 10 }, elevation: 10 },
+  menuScrim: { flex: 1, backgroundColor: 'rgba(28, 25, 23,0.25)', alignItems: 'flex-end', paddingTop: 120, paddingRight: 16 },
+  menu: { width: 240, borderRadius: 16, borderWidth: 1, padding: 6, shadowColor: '#1C1917', shadowOpacity: 0.16, shadowRadius: 16, shadowOffset: { width: 0, height: 10 }, elevation: 10 },
   menuItem: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 46, paddingHorizontal: 10, borderRadius: 10 },
   menuIcon: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  sheetScrim: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)' },
+  sheetScrim: { flex: 1, backgroundColor: 'rgba(28, 25, 23,0.45)' },
   sheet: { borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 24 },
   grip: { width: 40, height: 4, borderRadius: 99, backgroundColor: '#D8DCE6', alignSelf: 'center', marginBottom: 12 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },

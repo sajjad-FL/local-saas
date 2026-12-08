@@ -10,6 +10,7 @@ import {
   Field, ShieldIcon, UserIcon, UsersIcon, PhoneIcon, DownloadIcon, CheckIcon, BuildingIcon,
   ConfirmDialog, BIZ_TYPES, AlertCircleIcon, XIcon, TrashIcon, LogOutIcon, ChevronIcon,
   CalendarCheckIcon, EditIcon, RupeeIcon, WhatsAppIcon, SunIcon, MoonIcon, PrinterIcon, CreditCardIcon, TagIcon,
+  LinkIcon, CopyIcon,
 } from '../ui.jsx';
 
 const ago = (t) => {
@@ -89,6 +90,7 @@ export default function Settings() {
       <div className="st-grid">
         <div className="st-col">
           <UpiCard isOwner={isOwner} />
+          {biz.addons?.storeQr && <StoreQrCard isOwner={isOwner} />}
           <RemindersCard isOwner={isOwner} waConnected={me?.waConnected} />
         </div>
 
@@ -259,6 +261,107 @@ function UpiCard({ isOwner }) {
   );
 }
 
+// Store QR add-on: one QR for the counter. Customers who scan it see the shop with buttons for
+// a Google review, Instagram, Facebook, WhatsApp, directions… (page served by the API at /store/<slug>)
+const STORE_FIELDS = [
+  ['tagline', 'Tagline', 'e.g. Handwoven silks since 1982'],
+  ['address', 'Address', 'Shop address'],
+  ['googleReviewUrl', 'Google review link', 'g.page/r/…/review', 'Google Business Profile → Ask for reviews → copy the link'],
+  ['mapsUrl', 'Google Maps link', 'maps.app.goo.gl/…', 'For the Directions button'],
+  ['instagram', 'Instagram', '@yourshop or link'],
+  ['facebook', 'Facebook', 'Page name or link'],
+  ['whatsapp', 'WhatsApp number', '10-digit number'],
+  ['phone', 'Call number', '10-digit number'],
+  ['youtube', 'YouTube', 'Channel link'],
+  ['website', 'Website', 'yourshop.com'],
+];
+
+function StoreQrCard({ isOwner }) {
+  const biz = useBiz();
+  const qc = useQueryClient();
+  const key = ['store', biz._id];
+  const { data, error: loadError } = useQuery({ queryKey: key, queryFn: () => api(`/businesses/${biz._id}/store`) });
+  const [form, setForm] = useState(null); // null = not editing
+  const [svg, setSvg] = useState('');
+  const [copied, setCopied] = useState(false);
+  const url = data?.publicUrl || '';
+  const filled = data ? STORE_FIELDS.filter(([f]) => data.storePage[f]).length : 0;
+
+  useEffect(() => {
+    if (!url) { setSvg(''); return; }
+    QRCode.toString(url, { type: 'svg', margin: 0, errorCorrectionLevel: 'M' }).then(setSvg).catch(() => setSvg(''));
+  }, [url]);
+
+  const save = useMutation({
+    mutationFn: (body) => api(`/businesses/${biz._id}/store`, { method: 'PUT', body }),
+    onSuccess: (next) => { qc.setQueryData(key, next); setForm(null); },
+  });
+
+  const downloadPng = async () => {
+    const png = await QRCode.toDataURL(url, { width: 1024, margin: 2, errorCorrectionLevel: 'M' });
+    const a = document.createElement('a');
+    a.href = png;
+    a.download = `${biz.name}-store-qr.png`;
+    a.click();
+  };
+  const printPoster = () => {
+    document.body.classList.add('printing-poster', 'printing-store');
+    const done = () => { document.body.classList.remove('printing-poster', 'printing-store'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+  };
+
+  return (
+    <section className="st-card">
+      <div className="st-card-head">
+        <span className="st-card-icon pink"><LinkIcon size={15} /></span>
+        <span><b>Store QR</b><span className="st-dim">One QR for your counter: customers get your Google review, Instagram, Facebook and WhatsApp in one tap.</span></span>
+      </div>
+      {loadError && <p className="error" role="alert">{loadError.message}</p>}
+      {data && !form && (
+        <>
+          <div className="st-store">
+            {svg && <span className="st-store-qr" aria-label="QR code for your store page" dangerouslySetInnerHTML={{ __html: svg }} />}
+            <span className="st-store-text">
+              <b>{filled ? `${filled} of ${STORE_FIELDS.length} details added` : 'Add your links to get started'}</b>
+              <a href={url} target="_blank" rel="noreferrer" className="st-dim st-store-url">{url.replace(/^https?:\/\//, '')}</a>
+            </span>
+          </div>
+          <div className="st-upi-actions">
+            {isOwner && <button type="button" className="btn" onClick={() => setForm({ ...data.storePage })}><EditIcon size={14} /> {filled ? 'Edit links' : 'Add links'}</button>}
+            <a className="btn btn-secondary" href={url} target="_blank" rel="noreferrer">Open page</a>
+            <button type="button" className="btn-secondary" onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}><CopyIcon size={14} /> {copied ? 'Copied' : 'Copy link'}</button>
+            <button type="button" className="btn-secondary" disabled={!svg} onClick={downloadPng}><DownloadIcon size={14} /> QR image</button>
+            <button type="button" className="btn-secondary" disabled={!svg} onClick={printPoster}><PrinterIcon size={14} /> Print poster</button>
+          </div>
+          {!isOwner && <p className="st-dim" style={{ margin: '0 18px 14px' }}>Only the owner can change these links.</p>}
+          <div className="qr-poster store-poster" aria-hidden="true">
+            <h1>{biz.name}</h1>
+            <p className="qr-poster-sub">Scan to review us &amp; follow us</p>
+            <div className="qr-poster-code" dangerouslySetInnerHTML={{ __html: svg }} />
+            <p>Google review · Instagram · Facebook · WhatsApp — all in one place.</p>
+          </div>
+        </>
+      )}
+      {form && (
+        <form className="st-upi-form" onSubmit={(e) => { e.preventDefault(); save.mutate(form); }}>
+          {STORE_FIELDS.map(([f, label, placeholder, hint]) => (
+            <Field key={f} label={label} hint={hint}>
+              <input value={form[f] || ''} placeholder={placeholder} onChange={(e) => { setForm({ ...form, [f]: e.target.value }); save.reset(); }} />
+            </Field>
+          ))}
+          {save.error && <p className="error small" role="alert" style={{ margin: 0 }}>{save.error.message}</p>}
+          <div className="en-actions">
+            <span style={{ flex: 1 }} />
+            <button type="button" className="btn-secondary" onClick={() => { setForm(null); save.reset(); }}>Cancel</button>
+            <button type="submit" className="btn" disabled={save.isPending}><CheckIcon size={14} /> Save</button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
 // Automatic WhatsApp reminders, with the message members actually get
 function RemindersCard({ isOwner, waConnected }) {
   const biz = useBiz();
@@ -324,7 +427,7 @@ function OutletCard({ isOwner }) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['businesses'] }),
     onError: (_e, on) => setAttOn(!on),
   });
-  const { data: plans } = useQuery({ queryKey: [`/businesses/${biz._id}/plans`], queryFn: () => api(`/businesses/${biz._id}/plans`) });
+  const { data: plans } = useQuery({ queryKey: ['plans', biz._id], queryFn: () => api(`/businesses/${biz._id}/plans`) });
   const { data: staff } = useQuery({ queryKey: ['staff-all'], queryFn: () => api('/staff'), enabled: isOwner });
   const myStaff = (staff || []).filter((s) => s.allOutlets || s.businessIds.map(String).includes(biz._id));
   const initialsOf = (biz.name || '?').trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();

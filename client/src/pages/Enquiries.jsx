@@ -23,7 +23,7 @@ const STATUS = {
   new: { label: 'New', dot: '#2563EB', bg: '#EEF4FF', ink: '#1D4ED8' },
   follow_up: { label: 'Following up', dot: '#D97706', bg: '#FFF6E5', ink: '#92400E' },
   joined: { label: 'Joined', dot: '#16A34A', bg: '#ECFDF3', ink: '#066B3F' },
-  lost: { label: 'Not interested', dot: '#64748B', bg: '#F1F3F7', ink: '#475569' },
+  lost: { label: 'Not interested', dot: '#78716C', bg: '#F1F3F7', ink: '#57534E' },
 };
 const SOURCES = { walk_in: 'Walk-in', call: 'Phone call', whatsapp: 'WhatsApp', instagram: 'Instagram', referral: 'Referred by someone', other: 'Other' };
 const open = (e) => e.status === 'new' || e.status === 'follow_up';
@@ -66,11 +66,11 @@ export default function Enquiries() {
 
   const patch = useMutation({
     mutationFn: ({ id, body }) => api(`/businesses/${biz._id}/enquiries/${id}`, { method: 'PATCH', body }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['enquiries', biz._id] }),
+    onSuccess: () => ['enquiries', 'dashboard'].forEach((k) => qc.invalidateQueries({ queryKey: [k, biz._id] })),
   });
   const remove = useMutation({
     mutationFn: (id) => api(`/businesses/${biz._id}/enquiries/${id}`, { method: 'DELETE' }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['enquiries', biz._id] }),
+    onSuccess: () => ['enquiries', 'dashboard'].forEach((k) => qc.invalidateQueries({ queryKey: [k, biz._id] })),
   });
 
   const all = enquiries || [];
@@ -84,7 +84,7 @@ export default function Enquiries() {
     follow_up: { label: 'Following up', dot: STATUS.follow_up.dot, fn: (e) => e.status === 'follow_up' },
     joined: { label: 'Joined', empty: 'Nobody has joined from an enquiry yet.', dot: STATUS.joined.dot, fn: (e) => e.status === 'joined' },
     lost: { label: 'Not interested', empty: 'Nobody marked not interested.', dot: STATUS.lost.dot, fn: (e) => e.status === 'lost' },
-    all: { label: 'All enquiries', dot: '#94A3B8', fn: () => true },
+    all: { label: 'All enquiries', dot: '#A8A29E', fn: () => true },
   };
   const PERIODS = {
     all: ['Any time', () => true],
@@ -489,7 +489,7 @@ export function EnquiryModal({ biz, plans, enquiry, canDelete, onDelete, onJoine
         ? api(`/businesses/${biz._id}/enquiries/${enquiry._id}`, { method: 'PATCH', body })
         : api(`/businesses/${biz._id}/enquiries`, { method: 'POST', body });
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['enquiries', biz._id] }); onClose(); onSaved?.(); },
+    onSuccess: () => { ['enquiries', 'dashboard'].forEach((k) => qc.invalidateQueries({ queryKey: [k, biz._id] })); onClose(); onSaved?.(); },
   });
   const quick = [['Tomorrow', 1], ['In 3 days', 3], ['Next week', 7]];
 

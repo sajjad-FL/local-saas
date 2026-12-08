@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'framer-motion';
 import { api, waLink, ACCESS_LEVELS } from '../api.js';
@@ -14,8 +15,9 @@ const added = (d) => {
   if (day === new Date().toDateString()) return 'Today';
   return new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 };
-const inviteText = (name, outlets) =>
-  `Hi${name ? ` ${name.split(' ')[0]}` : ''}, I've added you as staff for ${outlets} on LocalSaaS. Sign up with this number to start: ${window.location.origin}/signup`;
+// Accounts are made for staff here (there is no public sign-up): the owner sends the login on WhatsApp
+const inviteText = (name, outlets, phone, password) =>
+  `Hi${name ? ` ${name.split(' ')[0]}` : ''}, I've added you as staff for ${outlets} on Quivom. Log in at ${window.location.origin}/login with your number ${phone} and this temporary password: ${password} — you'll be asked to set your own.`;
 
 // Everyone the owner has given access to, which outlets they can open and what they can do there.
 // embedded: shown as a tab of Setup, which draws the title and the Add button (addKey opens the form)
@@ -105,7 +107,7 @@ export default function Staff({ embedded = false, addKey = 0 }) {
                     <span className="sf-who">
                       <span className={`sf-av ${TONES[i % TONES.length]}`}>{initials(s.name || s.phone)}</span>
                       <span>
-                        <span className="sf-name-row"><b>{s.name || fmtPhone(s.phone)}</b>{!s.joined && <span className="sf-tag amber">Not signed up yet</span>}</span>
+                        <span className="sf-name-row"><b>{s.name || fmtPhone(s.phone)}</b>{!s.joined && <span className="sf-tag amber">No login yet</span>}</span>
                         <span className="sf-phone">{fmtPhone(s.phone)}</span>
                       </span>
                     </span>
@@ -134,9 +136,7 @@ export default function Staff({ embedded = false, addKey = 0 }) {
                 <div><dt>Outlets</dt><dd>{outletText(s)}</dd></div>
                 <div className="right"><dt>Added</dt><dd>{added(s.createdAt)}</dd></div>
               </dl>
-              {!s.joined && (
-                <p className="sf-pending">Not signed up yet · <a href={waLink('91' + s.phone, inviteText(s.name, outletText(s)))} target="_blank" rel="noreferrer">Send invite again</a></p>
-              )}
+              {!s.joined && <p className="sf-pending">No login yet · use “Create login” below</p>}
               <StaffActions s={s} outletText={outletText(s)} onEdit={() => setEditing(s)} card />
             </article>
           ))}
@@ -155,6 +155,19 @@ export default function Staff({ embedded = false, addKey = 0 }) {
 
 function StaffActions({ s, outletText, onEdit, card }) {
   const qc = useQueryClient();
+  const [temp, setTemp] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const newPassword = useMutation({
+    mutationFn: () => api(`/staff/${s._id}/new-password`, { method: 'POST' }),
+    onSuccess: (d) => { setCopied(false); setTemp(d.tempPassword); qc.invalidateQueries({ queryKey: ['staff-all'] }); },
+  });
+  const askPassword = async () => {
+    if (await confirmAction({
+      title: s.joined ? `New password for ${s.name || fmtPhone(s.phone)}?` : `Create a login for ${s.name || fmtPhone(s.phone)}?`,
+      message: s.joined ? 'Their current password stops working. You get a temporary one to send them.' : 'You get a temporary password to send them on WhatsApp.',
+      confirmText: s.joined ? 'New password' : 'Create login',
+    })) newPassword.mutate();
+  };
   const remove = useMutation({
     mutationFn: () => api(`/staff/${s._id}`, { method: 'DELETE' }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['staff-all'] }); qc.invalidateQueries({ queryKey: ['outlets'] }); },
@@ -169,8 +182,29 @@ function StaffActions({ s, outletText, onEdit, card }) {
   return (
     <span className={card ? 'sf-card-actions' : 'sf-actions'}>
       <button type="button" className="btn-secondary sf-edit" onClick={onEdit}>Change access</button>
+      <button type="button" className="btn-secondary" onClick={askPassword} disabled={newPassword.isPending}>{s.joined ? 'New password' : 'Create login'}</button>
       <button type="button" className="btn-secondary sf-remove" onClick={ask} disabled={remove.isPending}>Remove</button>
       {remove.error && <span className="error" role="alert">{remove.error.message}</span>}
+      {newPassword.error && <span className="error" role="alert">{newPassword.error.message}</span>}
+      {temp && createPortal(
+        <div className="modal-overlay" onClick={() => setTemp(null)}>
+          <div className="modal-content sf-modal sf-invite" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <h3>Login for {s.name || fmtPhone(s.phone)}</h3>
+            <p>Number {fmtPhone(s.phone)}, temporary password below. It's shown only now. They'll set their own when they log in.</p>
+            <div className="admin-temp"><code>{temp}</code>
+              <button type="button" className="btn-secondary" onClick={() => { navigator.clipboard?.writeText(temp); setCopied(true); }}>{copied ? 'Copied' : 'Copy'}</button>
+            </div>
+            <div className="en-actions">
+              <span style={{ flex: 1 }} />
+              <button type="button" className="btn-secondary" onClick={() => setTemp(null)}>Done</button>
+              <a className="btn sf-wa" href={waLink('91' + s.phone, inviteText(s.name, outletText, s.phone, temp))} target="_blank" rel="noreferrer" onClick={() => setTemp(null)}>
+                <WhatsAppIcon size={15} /> Send on WhatsApp
+              </a>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
     </span>
   );
 }
@@ -208,7 +242,7 @@ function StaffModal({ row, outlets, current, onClose }) {
     onSuccess: (saved) => {
       qc.invalidateQueries({ queryKey: ['staff-all'] });
       qc.invalidateQueries({ queryKey: ['outlets'] });
-      if (!row && !saved.joined) setSentInvite(saved); else onClose();
+      if (!row && saved.tempPassword) setSentInvite(saved); else onClose();
     },
   });
 
@@ -233,11 +267,12 @@ function StaffModal({ row, outlets, current, onClose }) {
           <div className="sf-invite">
             <span className="en-empty-icon"><CheckIcon size={24} /></span>
             <h3>{sentInvite.name || fmtPhone(sentInvite.phone)} is added</h3>
-            <p>They don't have an account yet. Send them the invite on WhatsApp — once they sign up with {fmtPhone(sentInvite.phone)}, they'll see {chosen.join(', ')}.</p>
+            <p>A login was made for them: number {fmtPhone(sentInvite.phone)} and the temporary password below (shown only now). Send it on WhatsApp — after logging in they'll set their own password and see {chosen.join(', ')}.</p>
+            <div className="admin-temp"><code>{sentInvite.tempPassword}</code></div>
             <div className="en-actions">
               <span style={{ flex: 1 }} />
               <button type="button" className="btn-secondary" onClick={onClose}>Later</button>
-              <a className="btn sf-wa" href={waLink('91' + sentInvite.phone, inviteText(sentInvite.name, chosen.join(', ')))} target="_blank" rel="noreferrer" onClick={onClose}>
+              <a className="btn sf-wa" href={waLink('91' + sentInvite.phone, inviteText(sentInvite.name, chosen.join(', '), sentInvite.phone, sentInvite.tempPassword))} target="_blank" rel="noreferrer" onClick={onClose}>
                 <WhatsAppIcon size={15} /> Send invite
               </a>
             </div>

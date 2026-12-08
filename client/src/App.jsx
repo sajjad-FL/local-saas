@@ -31,6 +31,7 @@ import {
   Loader,
 } from './ui.jsx';
 import Login from './pages/Login.jsx';
+import FirstPassword from './pages/FirstPassword.jsx';
 import { Logo, TYPES, TYPE_ART } from './brand.jsx';
 const Landing = lazy(() => import('./pages/Landing.jsx'));
 // pages load on demand so a member opening a statement link doesn't download the whole dashboard
@@ -137,6 +138,9 @@ function Shell({ onLogout }) {
 
   useEffect(() => { window.scrollTo(0, 0); }, [location.pathname]);
 
+  // signed in with a temporary password (accounts are made by the admin): set your own first
+  if (me?.mustChangePassword) return <FirstPassword me={me} onLogout={onLogout} />;
+
   // platform admin area: its own screen; only admins get in
   if (location.pathname.startsWith('/admin')) {
     if (!me) return <Loader page />;
@@ -158,7 +162,7 @@ function Shell({ onLogout }) {
   const TypeIcon = typeConfig.icon;
   // sidebar business card: initials, then "Gym · 24 members"
   const bizInitials = (biz.name || '?').trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
-  const bizKind = { gym: 'Gym', hostel: 'Hostel', mess: 'Mess', tuition: 'Tuition' }[biz.type] || 'Business';
+  const bizKind = { gym: 'Gym', hostel: 'Hostel', mess: 'Mess', tuition: 'Tuition', shop: 'Shop' }[biz.type] || 'Business';
   const memberWord = words(biz.type).member === 'member' ? 'Members' : words(biz.type).member[0].toUpperCase() + words(biz.type).member.slice(1) + 's';
 
   const getPageTitle = (path) => {
@@ -180,7 +184,7 @@ function Shell({ onLogout }) {
       <DownloadConfirm />
       <TopProgress />
       <div className="app-layout">
-        {/* Desktop Dark Sidebar (#0F172A) */}
+        {/* Desktop Dark Sidebar (#1C1917) */}
         {navOpen && <div className="nav-scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
         <aside id="app-menu" className={`app-sidebar${navOpen ? ' open' : ''}`} aria-label="Menu">
           {/* Logo Brand Header */}
@@ -359,6 +363,19 @@ function Shell({ onLogout }) {
           </nav>
 
           <main>
+            {biz.status !== 'suspended' && biz.writeEnabled === false && (
+              <div className="readonly-banner" role="alert">
+                <div>
+                  <strong>View-only mode</strong> — Write operations are disabled by platform admin{biz.readOnlyReason ? ` (${biz.readOnlyReason})` : ''}. You can view all data, but adding members, products, payments, or sending notifications is blocked.
+                </div>
+                {me?.supportPhone && (
+                  <a className="btn btn-secondary" target="_blank" rel="noreferrer"
+                    href={`https://wa.me/${me.supportPhone.replace(/\D/g, '').replace(/^(\d{10})$/, '91$1')}?text=${encodeURIComponent(`Hi, my business ${biz.name} is in view-only mode. Please help me enable write access.`)}`}>
+                    Contact support
+                  </a>
+                )}
+              </div>
+            )}
             {biz.status === 'suspended' ? <PausedBusiness biz={biz} me={me} others={businesses.length > 1} /> : (
             <Suspense fallback={<div className="card skeleton" style={{ minHeight: 220 }} aria-hidden="true" />}>
             <Routes>

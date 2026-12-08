@@ -83,6 +83,7 @@ export const BIZ_TYPES = {
   tuition: { label: 'Tuition / Batch', desc: 'Academic batches & student fees', icon: BookIcon, badge: 'TUITION', soft: '#EFF6FF', accent: '#2563EB', gradient: ['#3B82F6', '#6366F1'] },
   gym:     { label: 'Gym & Fitness', desc: 'Membership passes & workout plans', icon: DumbbellIcon, badge: 'GYM & FITNESS', soft: '#F0FDF4', accent: '#10B981', gradient: ['#10B981', '#059669'] },
   hostel:  { label: 'Hostel & PG', desc: 'Rooms, beds, properties & tenants', icon: BuildingIcon, badge: 'HOSTEL', soft: '#F5F3FF', accent: '#7C3AED', gradient: ['#8B5CF6', '#6D28D9'] },
+  shop:    { label: 'Shop / Retail', desc: 'Sales, stock, customers & reviews', icon: TagIcon, badge: 'SHOP', soft: '#FFF1F2', accent: '#E11D48', gradient: ['#F43F5E', '#BE123C'] },
 };
 
 // Staggered entrance animation for list items
