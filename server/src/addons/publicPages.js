@@ -6,7 +6,7 @@
 import { Router } from 'express';
 import { Business } from '../models/index.js';
 import { ElqivoProduct } from './models.js';
-import { escapeHtml as e, wrap } from './common.js';
+import { escapeHtml as e, productSite, wrap } from './common.js';
 
 const live = (biz, addon) => biz && biz.status !== 'suspended' && biz.addons?.[addon];
 
@@ -89,22 +89,83 @@ publicPages.get('/store/:slug', wrap(async (req, res) => {
     <footer>Thanks for visiting ${e(biz.name)}</footer>`));
 }));
 
+// Certificate card: shop header, a "genuine product" band, then contact details.
+// Branded as the shop itself (never as a third-party certification body).
+const CERT_CSS = `
+  .cert{background:#fff;border:1px solid #E6D3CB;border-radius:6px;overflow:hidden;text-align:center}
+  .cert-head{padding:28px 16px 20px}
+  .cert-mono{width:72px;height:72px;margin:0 auto 12px;border-radius:50%;background:#B5646B;color:#fff;display:grid;place-items:center;font-family:Georgia,serif;font-size:2rem}
+  .cert-head h1{margin:0;color:#8E3F47;font-size:1.6rem}
+  .cert-head p{margin:4px 0 0;font-family:Georgia,serif;font-style:italic;color:#B5646B}
+  .cert-band{background:#EAF4FB;border-top:1px solid #E3EAF0;border-bottom:1px solid #E3EAF0;padding:22px 18px;font-family:ui-monospace,Menlo,Consolas,monospace}
+  .cert-band .big{font-size:1.15rem;line-height:1.5;margin:0}
+  .cert-band .from{font-size:1.05rem;margin:10px 0 0;letter-spacing:.04em}
+  .cert-band .meta{font-size:.85rem;color:#55606A;margin:12px 0 0}
+  .cert-foot{background:#F8F8F7;padding:16px 14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.8rem;color:#333}
+  .cert-foot p{margin:6px 0}
+  .cert-foot a{color:#1A6FD1;text-decoration:none}
+  .cert-foot hr{border:0;border-top:1px solid #DDD;margin:14px 0}
+`;
+
 async function productPage(res, product) {
   const biz = product && await Business.findById(product.businessId);
   if (!live(biz, 'productQr')) return notFound(res, 'certificate');
-  const images = (product.imageUrls || []).map((url) => `<img src="${e(url)}" alt="${e(product.name)}" />`).join('\n');
-  const store = live(biz, 'storeQr') && biz.storeSlug ? biz.storePage || {} : null;
-  const storeBlock = store ? `<h2>From ${e(biz.name)}</h2>
-    <div class="links"><a class="btn" href="/store/${e(biz.storeSlug)}"><span class="ic" style="background:#55423D">⌂</span><span>Visit the store<small>More from ${e(biz.name)}</small></span></a>
-    ${linkButtons(store)}</div>` : '';
+  const s = biz.storePage || {};
+  const material = product.clothType === 'Silk' ? 'pure silk ' : '';
+  const contact = [
+    s.whatsapp && `<p>WhatsApp: <a href="https://wa.me/${e(s.whatsapp)}">${e(prettyPhone(s.whatsapp))}</a></p>`,
+    !s.whatsapp && s.phone && `<p>Call: <a href="tel:+${e(s.phone)}">${e(prettyPhone(s.phone))}</a></p>`,
+    s.website && `<p>Visit: <a href="${e(s.website)}" target="_blank" rel="noopener">${e(s.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a></p>`,
+    live(biz, 'storeQr') && biz.storeSlug && `<p><a href="/store/${e(biz.storeSlug)}">More from ${e(biz.name)} &rsaquo;</a></p>`,
+  ].filter(Boolean).join('');
   res.type('html').send(page(`${product.name} · ${biz.name}`, `
-    <div><span class="chip">${e(product.categoryLabel || product.clothType || 'Fabric')}</span><span class="chip">${e(product.availability)}</span></div>
-    <h1>${e(product.name)}</h1>
-    <p class="muted">${e(product.qrCode)} · ${e(biz.name)}</p>
-    ${product.description ? `<p>${e(product.description)}</p>` : ''}
-    <div class="gallery">${images}</div>
-    ${storeBlock}`));
+    <style>${CERT_CSS}</style>
+    <div class="cert">
+      <div class="cert-head">
+        <div class="cert-mono">${e((biz.name || '?').trim().charAt(0).toUpperCase())}</div>
+        <h1>${e(biz.name)}</h1>
+        ${s.tagline ? `<p>${e(s.tagline)}</p>` : ''}
+      </div>
+      <div class="cert-band">
+        <p class="big">Congratulations! You have purchased a genuine ${material}product</p>
+        <p class="big">From</p>
+        <p class="from">${e(biz.name.toUpperCase())}</p>
+        <p class="meta">${e(product.name)} · ${e(product.qrCode)}</p>
+      </div>
+      <div class="cert-foot">
+        ${contact ? `<p>For further details</p>${contact}<hr />` : ''}
+        <p>Powered by ELQIVO</p>
+      </div>
+    </div>`));
 }
 
-publicPages.get('/v/:qrCode', wrap(async (req, res) => productPage(res, await ElqivoProduct.findOne({ qrCode: String(req.params.qrCode) }))));
+// Same certificate, as JSON, so quivom.com/v/<code> can render it. The printed QR points there.
+export async function certificateData(qrCode) {
+  const product = await ElqivoProduct.findOne({ qrCode: String(qrCode) });
+  const biz = product && await Business.findById(product.businessId);
+  if (!live(biz, 'productQr')) return null;
+  const s = biz.storePage || {};
+  return {
+    productName: product.name,
+    qrCode: product.qrCode,
+    silk: product.clothType === 'Silk',
+    businessName: biz.name,
+    tagline: s.tagline || '',
+    whatsapp: s.whatsapp || '',
+    phone: s.whatsapp ? '' : (s.phone || ''),
+    website: s.website || '',
+  };
+}
+
+// A label that still points at this API (the phone's 192.168 address, or an older print)
+// is sent on to the public site. If this process is already that site, show the page here.
+publicPages.get('/v/:qrCode', wrap(async (req, res) => {
+  const code = encodeURIComponent(req.params.qrCode);
+  const target = `${productSite()}/v/${code}`;
+  let targetHost = '';
+  try { targetHost = new URL(target).host; } catch { /* productSite() is a fixed https origin */ }
+  const here = req.get('x-forwarded-host') || req.get('host');
+  if (targetHost && targetHost !== here) return res.redirect(302, target);
+  return productPage(res, await ElqivoProduct.findOne({ qrCode: String(req.params.qrCode) }));
+}));
 publicPages.get('/p/:slug', wrap(async (req, res) => productPage(res, await ElqivoProduct.findOne({ publicSlug: String(req.params.slug) }))));

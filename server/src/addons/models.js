@@ -16,7 +16,7 @@ const elqivoProductSchema = new Schema({
   availability: { type: String, enum: AVAILABILITY, default: 'In stock' },
   imageUrls: { type: [String], default: [] }, // public R2 URLs
   publicSlug: { type: String, required: true, unique: true },
-  // Certificate serial (e.g. G-12345678). The QR the app prints encodes /v/<qrCode>.
+  // Certificate serial (e.g. G-12345678). The QR the app prints encodes https://quivom.com/v/<qrCode>.
   qrCode: { type: String, required: true, unique: true },
 }, { timestamps: true });
 

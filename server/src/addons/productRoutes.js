@@ -5,7 +5,7 @@ import { Router } from 'express';
 import mongoose from 'mongoose';
 import { AVAILABILITY, CLOTH_TYPES, ElqivoProduct } from './models.js';
 import { createPresignedUpload, deleteStoredPhotos, maxUploadBytes, uploadObject } from './r2.js';
-import { bad, publicBase, requireAddon, wrap } from './common.js';
+import { bad, productSite, requireAddon, wrap } from './common.js';
 
 // Photos arrive as base64 JSON, about a third bigger than the file. index.js parses this one
 // path with this limit, ahead of the app-wide 5 MB parser.
@@ -25,8 +25,8 @@ export function serializeProduct(product, req) {
     images: imageUrls,
     publicSlug: product.publicSlug,
     qrCode: product.qrCode,
-    // QR encodes the certificate serial URL so each product/serial has a unique code.
-    publicUrl: `${publicBase(req)}/v/${encodeURIComponent(product.qrCode)}`,
+    // The label QR opens the public site, never the LAN address the app used to save the product.
+    publicUrl: `${productSite()}/v/${encodeURIComponent(product.qrCode)}`,
     createdAt: product.createdAt,
     updatedAt: product.updatedAt,
   };

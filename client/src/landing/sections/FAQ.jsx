@@ -20,14 +20,15 @@ function Item({ q, a, open, onToggle }) {
   );
 }
 
-export default function FAQ() {
+/** `items` lets a city page put its own questions first; the home page uses the shared list. */
+export default function FAQ({ items = ITEMS }) {
   const [open, setOpen] = useState(0);
   return (
     <section id="faq" className="qv-section" aria-labelledby="qv-faq-title">
       <div className="qv-wrap qv-faq-wrap">
         <SectionHeading id="qv-faq-title" eyebrow="FAQ" title="Questions, answered" />
         <Reveal className="qv-faq">
-          {ITEMS.map(([q, a], i) => (
+          {items.map(([q, a], i) => (
             <Item key={q} q={q} a={a} open={open === i} onToggle={() => setOpen(open === i ? -1 : i)} />
           ))}
         </Reveal>

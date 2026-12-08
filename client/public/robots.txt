@@ -1,0 +1,8 @@
+# Quivom marketing site. The app itself is behind a login; statement and check-in links are private.
+User-agent: *
+Allow: /
+Disallow: /s/
+Disallow: /c/
+Disallow: /api/
+
+Sitemap: https://quivom.com/sitemap.xml

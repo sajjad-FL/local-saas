@@ -4,6 +4,8 @@ import { Logo } from '../../brand.jsx';
 import Icon from '../icons.jsx';
 import { useMediaQuery } from '../ui.jsx';
 import { CATEGORIES, CONTACT, FOOTER, LOGIN, SIGNUP } from '../content.js';
+import { CITIES, cityPath } from '../cities.js';
+import '../city.css';
 
 function FooterLink({ href, label }) {
   if (href.startsWith('/')) return <Link to={href}>{label}</Link>;
@@ -59,6 +61,12 @@ export default function Footer() {
           <Column title="Businesses" links={business} />
           <Column title="Company" links={[...company, ...contact]} />
         </div>
+        <nav className="qv-foot-areas" aria-label="Areas we serve">
+          <b>Serving Assam, Kolkata and Hyderabad:</b>
+          <ul>
+            {CITIES.map((c) => <li key={c.slug}><Link to={cityPath(c)}>Billing software in {c.city}</Link></li>)}
+          </ul>
+        </nav>
         <div className="qv-foot-bottom">
           <span>© {new Date().getFullYear()} Quivom. Made in India for local businesses.</span>
           {legal.length > 0 && (

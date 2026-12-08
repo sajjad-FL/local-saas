@@ -34,6 +34,8 @@ import Login from './pages/Login.jsx';
 import FirstPassword from './pages/FirstPassword.jsx';
 import { Logo, TYPES, TYPE_ART } from './brand.jsx';
 const Landing = lazy(() => import('./pages/Landing.jsx'));
+const CityLanding = lazy(() => import('./pages/CityLanding.jsx'));
+import { cityFromPath } from './landing/cities.js';
 // pages load on demand so a member opening a statement link doesn't download the whole dashboard
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
 const Members = lazy(() => import('./pages/Members.jsx'));
@@ -47,6 +49,7 @@ const Attendance = lazy(() => import('./pages/Attendance.jsx'));
 const Enquiries = lazy(() => import('./pages/Enquiries.jsx'));
 const Rooms = lazy(() => import('./pages/Rooms.jsx'));
 const CheckIn = lazy(() => import('./pages/CheckIn.jsx'));
+const ProductCertificate = lazy(() => import('./pages/ProductCertificate.jsx'));
 const AdminPanel = lazy(() => import('./pages/Admin.jsx'));
 
 import { BizContext, ThemeContext, useBiz, useTheme } from './contexts.js';
@@ -67,15 +70,25 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  // member statement links and the gym check-in page are public: no login, whatever the session
+  // member statement links, the gym check-in page, and a scanned product QR are public
   const { pathname } = useLocation();
-  if (pathname.startsWith('/s/') || pathname.startsWith('/c/')) {
+  if (pathname.startsWith('/s/') || pathname.startsWith('/c/') || pathname.startsWith('/v/')) {
     return (
       <Suspense fallback={<Loader page />}>
         <Routes>
           <Route path="/s/:token" element={<Statement />} />
           <Route path="/c/:token" element={<CheckIn />} />
+          <Route path="/v/:code" element={<ProductCertificate />} />
         </Routes>
+      </Suspense>
+    );
+  }
+
+  // the local SEO pages (/billing-software-<city>) are public marketing pages, signed in or not
+  if (cityFromPath(pathname)) {
+    return (
+      <Suspense fallback={<Loader page />}>
+        <CityLanding />
       </Suspense>
     );
   }
