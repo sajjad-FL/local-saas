@@ -6,6 +6,7 @@ import mongoose from 'mongoose';
 import { AVAILABILITY, CLOTH_TYPES, ElqivoProduct } from './models.js';
 import { createPresignedUpload, deleteStoredPhotos, maxUploadBytes, uploadObject } from './r2.js';
 import { bad, productSite, requireAddon, wrap } from './common.js';
+import { sendLabelPdf } from './labelPdf.js';
 
 // Photos arrive as base64 JSON, about a third bigger than the file. index.js parses this one
 // path with this limit, ahead of the app-wide 5 MB parser.
@@ -125,7 +126,7 @@ productRoutes.get('/products/lookup', wrap(async (req, res) => {
   const query = parseScanned(req.query.code);
   if (!query) return res.status(400).json({ error: "That QR code isn't an ELQIVO certificate", reason: 'not_certificate' });
   const product = await ElqivoProduct.findOne({ ...query, businessId: bizId(req) });
-  if (!product) return res.status(404).json({ error: 'No product in your shop has this code. It may have been regenerated or deleted.', reason: 'not_found' });
+  if (!product) return res.status(404).json({ error: 'No product in your shop has this code. It may have been deleted.', reason: 'not_found' });
   res.json({ product: serializeProduct(product, req) });
 }));
 
@@ -149,14 +150,31 @@ productRoutes.post('/products', wrap(async (req, res) => {
   res.status(201).json({ product: serializeProduct(product, req) });
 }));
 
-// New certificate serial; the slug stays so old /p/ links keep working.
-productRoutes.post('/products/:id/regenerate-qr', wrap(async (req, res) => {
+// The printable Silk Mark label. The app sends the colour's swatch (its colour list lives
+// there): a hex like #C0573E, or "multi" for Multi-color.
+// Both paths: older builds used …/label.pdf; some proxies mishandle a ".pdf" URL segment.
+const sendProductLabel = wrap(async (req, res) => {
   const product = await findMine(req);
   if (!product) return res.status(404).json({ error: 'Product not found' });
-  product.qrCode = await makeUniqueQrCode();
-  await product.save();
-  res.json({ product: serializeProduct(product, req) });
-}));
+  const swatch = String(req.query.swatch || '').slice(0, 9);
+  try {
+    sendLabelPdf(res, {
+      serial: product.qrCode,
+      url: serializeProduct(product, req).publicUrl,
+      name: (product.name || '').trim(),
+      colorName: String(req.query.color || product.categoryLabel || '').trim().slice(0, 60),
+      swatch,
+    });
+  } catch (err) {
+    if (!res.headersSent) throw err;
+    console.error('label PDF failed after headers sent', err);
+    res.end();
+  }
+});
+productRoutes.get('/products/:id/label.pdf', sendProductLabel);
+productRoutes.get('/products/:id/label-pdf', sendProductLabel);
+
+// No regenerate route: a product's QR is fixed once made, so a printed label never stops working.
 
 productRoutes.patch('/products/:id', wrap(async (req, res) => {
   const data = parseProduct(req.body || {}, true);

@@ -89,22 +89,57 @@ publicPages.get('/store/:slug', wrap(async (req, res) => {
     <footer>Thanks for visiting ${e(biz.name)}</footer>`));
 }));
 
-// Certificate card: shop header, a "genuine product" band, then contact details.
-// Branded as the shop itself (never as a third-party certification body).
+// Certificate page matching the Rahul Textile mobile verification mock
+// (header + Silk Mark card + product photos/details). Used when Express itself
+// serves /v/:code; the SPA on quivom.com renders the same layout in React.
 const CERT_CSS = `
-  .cert{background:#fff;border:1px solid #E6D3CB;border-radius:6px;overflow:hidden;text-align:center}
-  .cert-head{padding:28px 16px 20px}
-  .cert-mono{width:72px;height:72px;margin:0 auto 12px;border-radius:50%;background:#B5646B;color:#fff;display:grid;place-items:center;font-family:Georgia,serif;font-size:2rem}
-  .cert-head h1{margin:0;color:#8E3F47;font-size:1.6rem}
-  .cert-head p{margin:4px 0 0;font-family:Georgia,serif;font-style:italic;color:#B5646B}
-  .cert-band{background:#EAF4FB;border-top:1px solid #E3EAF0;border-bottom:1px solid #E3EAF0;padding:22px 18px;font-family:ui-monospace,Menlo,Consolas,monospace}
-  .cert-band .big{font-size:1.15rem;line-height:1.5;margin:0}
-  .cert-band .from{font-size:1.05rem;margin:10px 0 0;letter-spacing:.04em}
-  .cert-band .meta{font-size:.85rem;color:#55606A;margin:12px 0 0}
-  .cert-foot{background:#F8F8F7;padding:16px 14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.8rem;color:#333}
-  .cert-foot p{margin:6px 0}
-  .cert-foot a{color:#1A6FD1;text-decoration:none}
-  .cert-foot hr{border:0;border-top:1px solid #DDD;margin:14px 0}
+  @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@700&family=Lato:wght@400;700&family=Spline+Sans+Mono:wght@400;500&display=swap');
+  *{box-sizing:border-box}
+  body{margin:0;background:#FDF9F3;color:#1C1C18;font-family:Lato,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  .shell{min-height:100dvh;max-width:390px;margin:0 auto;display:flex;flex-direction:column;background:#FDF9F3}
+  .top{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;background:#fff;border-bottom:1px solid #DCC1B9}
+  .brand{display:flex;align-items:center;gap:8px;min-width:0}
+  .brand-ic{width:36px;height:36px;border-radius:10px;background:#5E1700;color:#fff;display:grid;place-items:center;font-size:14px;font-weight:700;flex:none}
+  .brand-name{font-family:"Cormorant Garamond",Georgia,serif;font-size:18px;font-weight:700;line-height:24px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .brand-sub{font-size:12px;line-height:16px;color:#55423D;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pill{display:inline-flex;align-items:center;gap:4px;padding:4px 12px;border-radius:9999px;background:#dcfce7;color:#15803d;border:1px solid #bbf7d0;font-size:12px;font-weight:700;flex:none}
+  .main{flex:1;padding:16px;display:flex;flex-direction:column;gap:20px}
+  .card{background:#fff;border:1px solid #e5e7eb;border-radius:6px;overflow:hidden;text-align:center;box-shadow:0 1px 2px rgba(28,28,24,.04)}
+  .emblem-wrap{padding:16px 12px 12px;display:flex;justify-content:center}
+  .emblem{width:192px;height:162px;object-fit:cover;object-position:top;filter:brightness(1.1) contrast(1.25);mix-blend-mode:multiply;display:block}
+  .congrats{padding:12px;background:#e6f4fc;border-top:1px solid #d8eaf5;border-bottom:1px solid #d8eaf5;font-family:"Spline Sans Mono",ui-monospace,monospace;display:flex;flex-direction:column;align-items:center;gap:4px}
+  .congrats p{margin:0;font-size:14px;line-height:20px}
+  .from-label{font-size:12px;line-height:16px;margin-top:2px}
+  .seller{font-size:15px;line-height:22px;font-weight:500;color:#111827;letter-spacing:.08em}
+  .contact{padding:12px;background:#f7f8fa;color:#4b5563;font-family:"Spline Sans Mono",ui-monospace,monospace;font-size:12px;line-height:16px;display:flex;flex-direction:column;align-items:center;gap:8px}
+  .contact a{color:#1d4ed8;text-decoration:none}
+  .phone{display:inline-flex;align-items:center;gap:6px}
+  .wa{width:16px;height:16px;border-radius:9999px;background:#16a34a;color:#fff;display:inline-grid;place-items:center;font-size:9px}
+  .powered{width:100%;margin-top:4px;padding-top:10px;border-top:1px solid #e5e7eb;display:flex;flex-direction:column;align-items:center;gap:4px}
+  .details{display:flex;flex-direction:column;gap:12px}
+  .details-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:8px;border-bottom:1px solid #DCC1B9}
+  .details-head h2{margin:0;font-family:"Cormorant Garamond",Georgia,serif;font-size:22px;line-height:28px}
+  .serial{font-family:"Spline Sans Mono",ui-monospace,monospace;font-size:12px;color:#55423D}
+  .gallery{display:flex;flex-direction:column;gap:8px}
+  .frame{position:relative;aspect-ratio:4/3;border-radius:12px;overflow:hidden;border:1px solid #DCC1B9;background:#fff}
+  .slider{display:flex;width:100%;height:100%;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .slider::-webkit-scrollbar{display:none}
+  .slide{width:100%;height:100%;flex:none;scroll-snap-align:center}
+  .slide img,.thumbs img{width:100%;height:100%;object-fit:cover;display:block}
+  .counter{position:absolute;right:8px;bottom:8px;padding:2px 8px;border-radius:9999px;background:#1C1C18;color:#F4F0EA;font-family:"Spline Sans Mono",ui-monospace,monospace;font-size:12px}
+  .thumbs{display:flex;gap:8px}
+  .thumb{width:64px;height:64px;padding:0;border-radius:10px;overflow:hidden;border:1px solid #DCC1B9;background:#fff;opacity:.75}
+  .thumb.on{border-color:#5E1700;opacity:1}
+  .copy{display:flex;flex-direction:column;gap:4px}
+  .chip{align-self:flex-start;padding:2px 8px;border-radius:9999px;background:#F9DCD4;color:#55423D;font-size:12px;font-weight:700}
+  .copy h3{margin:0;font-family:"Cormorant Garamond",Georgia,serif;font-size:28px;line-height:34px}
+  .copy p{margin:0;font-size:14px;line-height:20px;color:#55423D}
+  .specs{padding:12px;border-radius:10px;background:#fff;border:1px solid #DCC1B9}
+  .row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #DCC1B9;font-size:14px}
+  .row:last-child{border-bottom:0}
+  .row span{color:#55423D}.row strong{color:#1C1C18}.row .code{font-family:"Spline Sans Mono",ui-monospace,monospace;font-size:12px;color:#5E1700}
+  .foot{border-top:1px solid #DCC1B9;background:#fff;padding:12px 16px;text-align:center;color:#55423D;font-size:12px;line-height:16px;display:flex;flex-direction:column;gap:4px}
+  .foot .mono{font-family:"Spline Sans Mono",ui-monospace,monospace}
 `;
 
 async function productPage(res, product) {
@@ -112,31 +147,116 @@ async function productPage(res, product) {
   if (!live(biz, 'productQr')) return notFound(res, 'certificate');
   const s = biz.storePage || {};
   const material = product.clothType === 'Silk' ? 'pure silk ' : '';
-  const contact = [
-    s.whatsapp && `<p>WhatsApp: <a href="https://wa.me/${e(s.whatsapp)}">${e(prettyPhone(s.whatsapp))}</a></p>`,
-    !s.whatsapp && s.phone && `<p>Call: <a href="tel:+${e(s.phone)}">${e(prettyPhone(s.phone))}</a></p>`,
-    s.website && `<p>Visit: <a href="${e(s.website)}" target="_blank" rel="noopener">${e(s.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a></p>`,
-    live(biz, 'storeQr') && biz.storeSlug && `<p><a href="/store/${e(biz.storeSlug)}">More from ${e(biz.name)} &rsaquo;</a></p>`,
-  ].filter(Boolean).join('');
-  res.type('html').send(page(`${product.name} · ${biz.name}`, `
-    <style>${CERT_CSS}</style>
-    <div class="cert">
-      <div class="cert-head">
-        <div class="cert-mono">${e((biz.name || '?').trim().charAt(0).toUpperCase())}</div>
-        <h1>${e(biz.name)}</h1>
-        ${s.tagline ? `<p>${e(s.tagline)}</p>` : ''}
+  const images = (product.imageUrls || []).filter(Boolean);
+  const clothBadge = product.clothType === 'Silk' ? 'Pure Silk' : (product.categoryLabel || product.clothType || 'Textile');
+  const clothType = product.categoryLabel || product.clothType || '—';
+  const phoneRaw = s.whatsapp || s.phone || '';
+  const phone = phoneRaw ? prettyPhone(String(phoneRaw).replace(/\D/g, '')) : '';
+  const phoneHref = s.whatsapp
+    ? `https://wa.me/${String(s.whatsapp).replace(/\D/g, '')}`
+    : (s.phone ? `tel:+${String(s.phone).replace(/\D/g, '')}` : '');
+  const site = s.website ? s.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') : '';
+  const emblem = `${productSite()}/silk-mark-india-emblem.png`;
+  const slides = images.map((src, i) => `
+    <div class="slide"${i === 0 ? '' : ''}>
+      <img src="${e(src)}" alt="${e(product.name)}" loading="${i ? 'lazy' : 'eager'}" />
+    </div>`).join('');
+  const thumbs = images.length > 1 ? `<div class="thumbs">${images.map((src, i) => `
+    <button type="button" class="thumb${i === 0 ? ' on' : ''}" data-i="${i}" aria-label="Photo ${i + 1}">
+      <img src="${e(src)}" alt="" />
+    </button>`).join('')}</div>` : '';
+  const gallery = images.length ? `
+    <div class="gallery">
+      <div class="frame">
+        <div class="slider" id="slider">${slides}</div>
+        <span class="counter" id="counter">1 / ${images.length}</span>
       </div>
-      <div class="cert-band">
-        <p class="big">Congratulations! You have purchased a genuine ${material}product</p>
-        <p class="big">From</p>
-        <p class="from">${e(biz.name.toUpperCase())}</p>
-        <p class="meta">${e(product.name)} · ${e(product.qrCode)}</p>
+      ${thumbs}
+    </div>` : '';
+
+  res.type('html').send(`<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${e(`${product.name} · ${biz.name}`)}</title>
+<style>${CERT_CSS}</style>
+</head><body>
+<div class="shell">
+  <header class="top">
+    <div class="brand">
+      <div class="brand-ic" aria-hidden="true">✓</div>
+      <div style="min-width:0">
+        <div class="brand-name">${e(biz.name)}</div>
+        <div class="brand-sub">Product authenticity portal</div>
       </div>
-      <div class="cert-foot">
-        ${contact ? `<p>For further details</p>${contact}<hr />` : ''}
-        <p>Powered by ELQIVO</p>
+    </div>
+    <span class="pill">Verified</span>
+  </header>
+  <main class="main">
+    <section class="card" aria-label="Authenticity verification">
+      <div class="emblem-wrap"><img class="emblem" src="${e(emblem)}" alt="SILK MARK INDIA — Your Assurance of Pure Silk" /></div>
+      <div class="congrats">
+        <p>Congratulations! You have purchased an Authentic ${material}product</p>
+        <span class="from-label">From</span>
+        <span class="seller">${e(biz.name.toUpperCase())}</span>
       </div>
-    </div>`));
+      <div class="contact">
+        <span>For further details</span>
+        ${phone ? `<a class="phone" href="${e(phoneHref)}"><span class="wa" aria-hidden="true">☎</span><span>${e(phone)}</span></a>` : ''}
+        ${site ? `<span>Visit: <a href="${e(s.website)}" target="_blank" rel="noopener">${e(site)}</a></span>` : ''}
+        ${!phone && !site ? `<span>Visit: <a href="https://www.silkmarkindia.com" target="_blank" rel="noopener">www.silkmarkindia.com</a></span>` : ''}
+        <div class="powered">
+          <span>Powered By Quivom IT SOLUTIONS INDIA PVT.</span>
+          <span>Visit: <a href="https://www.quivom.com" target="_blank" rel="noopener">www.quivom.com</a></span>
+        </div>
+      </div>
+    </section>
+    <section class="details" aria-label="Verified product details">
+      <div class="details-head">
+        <h2>Product details</h2>
+        <span class="serial">Serial ${e(product.qrCode)}</span>
+      </div>
+      ${gallery}
+      <div class="copy">
+        <span class="chip">${e(clothBadge)}</span>
+        <h3>${e(product.name)}</h3>
+        ${product.description ? `<p>${e(product.description)}</p>` : ''}
+      </div>
+      <div class="specs">
+        <div class="row"><span>Cloth type</span><strong>${e(clothType)}</strong></div>
+        <div class="row"><span>Seller</span><strong>${e(biz.name)}</strong></div>
+        <div class="row"><span>Tag serial</span><strong class="code">${e(product.qrCode)}</strong></div>
+      </div>
+    </section>
+  </main>
+  <footer class="foot">
+    <span>${e(biz.name)} — Official Silk Mark Product Verification</span>
+    <span class="mono">www.silkmarkindia.com</span>
+  </footer>
+</div>
+<script>
+(function(){
+  var slider=document.getElementById('slider');
+  if(!slider) return;
+  var counter=document.getElementById('counter');
+  var thumbs=[].slice.call(document.querySelectorAll('.thumb'));
+  var n=thumbs.length || slider.children.length;
+  function go(i){
+    var w=slider.clientWidth||1;
+    slider.scrollTo({left:i*w,behavior:'smooth'});
+    set(i);
+  }
+  function set(i){
+    if(counter) counter.textContent=(i+1)+' / '+n;
+    thumbs.forEach(function(btn,idx){ btn.className=idx===i?'thumb on':'thumb'; });
+  }
+  slider.addEventListener('scroll',function(){
+    var w=slider.clientWidth; if(!w) return;
+    set(Math.round(slider.scrollLeft/w));
+  },{passive:true});
+  thumbs.forEach(function(btn){ btn.addEventListener('click',function(){ go(+btn.getAttribute('data-i')||0); }); });
+})();
+</script>
+</body></html>`);
 }
 
 // Same certificate, as JSON, so quivom.com/v/<code> can render it. The printed QR points there.
@@ -149,10 +269,14 @@ export async function certificateData(qrCode) {
     productName: product.name,
     qrCode: product.qrCode,
     silk: product.clothType === 'Silk',
+    clothType: product.clothType || 'Cotton',
+    categoryLabel: product.categoryLabel || product.clothType || '',
+    description: product.description || '',
+    imageUrls: Array.isArray(product.imageUrls) ? product.imageUrls.filter(Boolean) : [],
     businessName: biz.name,
     tagline: s.tagline || '',
     whatsapp: s.whatsapp || '',
-    phone: s.whatsapp ? '' : (s.phone || ''),
+    phone: s.phone || '',
     website: s.website || '',
   };
 }
