@@ -309,13 +309,13 @@ export default function Members() {
   const countWhere = (skip, fn) => (members || []).filter((m) => passes(m, skip) && fn(m)).length;
   // status tabs, like "Follow up today" on Collect
   const TABS = [
-    { id: 'all', label: 'All', dot: '#94A3B8', hint: `Everyone active, most urgent first` },
+    { id: 'all', label: 'All', dot: '#A8A29E', hint: `Everyone active, most urgent first` },
     { id: 'owing', label: 'Expired', dot: '#DC2626', hint: 'Plan ended and the fee is still unpaid' },
     { id: 'soon', label: 'Expiring', dot: '#D97706', hint: 'Plan ends in the next 7 days' },
     attendanceOn && { id: 'away', label: 'Not coming', dot: '#7C3AED', hint: 'Away 7+ days: a quick call keeps them coming' },
     { id: 'clear', label: 'Paid up', dot: '#16A34A', hint: 'Nothing due right now' },
-    (filterCounts.paused > 0 || filter === 'paused') && { id: 'paused', label: 'Paused', dot: '#64748B', hint: 'No fees while paused; the days are added back' },
-    (filterCounts.left > 0 || filter === 'left') && { id: 'left', label: 'Left', dot: '#64748B', hint: 'No longer coming; their history is kept' },
+    (filterCounts.paused > 0 || filter === 'paused') && { id: 'paused', label: 'Paused', dot: '#78716C', hint: 'No fees while paused; the days are added back' },
+    (filterCounts.left > 0 || filter === 'left') && { id: 'left', label: 'Left', dot: '#78716C', hint: 'No longer coming; their history is kept' },
   ].filter(Boolean).map((t) => ({ ...t, count: countWhere('status', inTab[t.id]) }));
   const tabHit = TABS.find((t) => t.id === filter);
   const pickTab = (id) => { setFilter(id); setSelected(new Set()); };
@@ -903,7 +903,7 @@ export function MemberProfileSheet({ biz, memberId, plans, rooms = [], groups = 
         transition={{ type: 'spring', damping: 26, stiffness: 280 }}
         className="sheet-panel"
         onClick={(e) => e.stopPropagation()}>
-        {/* SECTION 1 — Dark Header (#0F172A) */}
+        {/* SECTION 1 — Dark Header (#1C1917) */}
         <div className="sheet-header">
           <div className="sheet-header-top">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -912,11 +912,11 @@ export function MemberProfileSheet({ biz, memberId, plans, rooms = [], groups = 
               </div>
               <div>
                 <h2 className="sheet-title">{member.name}</h2>
-                <div style={{ fontSize: 11.5, color: '#94A3B8', marginTop: 2 }}>
+                <div style={{ fontSize: 11.5, color: '#A8A29E', marginTop: 2 }}>
                   Joined {joinDate.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })}
                 </div>
                 <Link to={`/members/${member._id}`} onClick={onClose}
-                  style={{ display: 'inline-block', marginTop: 4, fontSize: 12, fontWeight: 600, color: '#C4B8FF', textDecoration: 'none' }}>
+                  style={{ display: 'inline-block', marginTop: 4, fontSize: 12, fontWeight: 600, color: '#F2C56E', textDecoration: 'none' }}>
                   Open full profile →
                 </Link>
               </div>
@@ -927,7 +927,7 @@ export function MemberProfileSheet({ biz, memberId, plans, rooms = [], groups = 
                 type="button"
                 className="icon-btn"
                 title="Edit member"
-                style={{ color: '#94A3B8', borderColor: 'rgba(255,255,255,0.15)' }}
+                style={{ color: '#A8A29E', borderColor: 'rgba(255,255,255,0.15)' }}
                 onClick={() => setActiveModal('edit')}>
                 <EditIcon size={14} />
               </button>

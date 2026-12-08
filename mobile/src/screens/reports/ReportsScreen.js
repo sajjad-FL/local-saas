@@ -273,7 +273,7 @@ export default function ReportsScreen({ navigation }) {
               const on = kind === k;
               return (
                 <TouchableOpacity key={k} accessibilityLabel={name} accessibilityState={{ selected: on }} onPress={() => { setKind(k); setStep(0); }}
-                  style={[styles.segBtn, on && { backgroundColor: theme.colors.card, shadowColor: '#0F172A', shadowOpacity: 0.12, shadowRadius: 2, shadowOffset: { width: 0, height: 1 }, elevation: 1 }]}>
+                  style={[styles.segBtn, on && { backgroundColor: theme.colors.card, shadowColor: '#1C1917', shadowOpacity: 0.12, shadowRadius: 2, shadowOffset: { width: 0, height: 1 }, elevation: 1 }]}>
                   <Text style={{ fontSize: 12.5, fontWeight: '700', color: on ? theme.colors.text : theme.colors.textMuted }}>{short}</Text>
                 </TouchableOpacity>
               );

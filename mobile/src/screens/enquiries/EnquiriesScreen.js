@@ -43,7 +43,7 @@ const STATUS = {
   new: { label: 'New', dot: '#2563EB' },
   follow_up: { label: 'Following up', dot: '#D97706' },
   joined: { label: 'Joined', dot: '#16A34A' },
-  lost: { label: 'Not interested', dot: '#64748B' },
+  lost: { label: 'Not interested', dot: '#78716C' },
 };
 const SOURCES = { walk_in: 'Walk-in', call: 'Phone call', whatsapp: 'WhatsApp', instagram: 'Instagram', referral: 'Referred by someone', other: 'Other' };
 const isOpen = (e) => e.status === 'new' || e.status === 'follow_up';
@@ -54,7 +54,7 @@ const VIEWS = {
   today: { tab: 'Call today', dot: '#D97706', fn: (e) => isOpen(e) && e.followUpOn && dayDiff(e.followUpOn) === 0, empty: 'Nobody to call back today.' },
   overdue: { tab: 'Missed', dot: '#DC2626', fn: (e) => isOpen(e) && e.followUpOn && dayDiff(e.followUpOn) < 0, empty: 'No missed call-backs. Nice.' },
   joined: { tab: 'Joined', dot: '#16A34A', fn: (e) => e.status === 'joined', empty: 'Nobody has joined from an enquiry yet.' },
-  lost: { tab: 'Not interested', dot: '#64748B', fn: (e) => e.status === 'lost', empty: 'Nobody marked not interested.' },
+  lost: { tab: 'Not interested', dot: '#78716C', fn: (e) => e.status === 'lost', empty: 'Nobody marked not interested.' },
 };
 
 const followText = (e) => {

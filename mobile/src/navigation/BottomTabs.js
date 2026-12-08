@@ -47,7 +47,7 @@ export default function BottomTabs() {
       screenOptions={{
         headerShown: false,
         tabBarStyle: {
-          backgroundColor: isDark ? '#0B0F19' : '#FFFFFF',
+          backgroundColor: isDark ? '#0F0B07' : '#FFFFFF',
           borderTopColor: theme.colors.tabBarBorder,
           borderTopWidth: 1,
           height: 60 + bottom,
@@ -184,7 +184,7 @@ const styles = StyleSheet.create({
     width: 14,
     height: 2.5,
     borderRadius: 1.5,
-    backgroundColor: '#5B3DF5',
+    backgroundColor: '#A8600A',
     marginTop: 3,
   },
   tabPillPlaceholder: {

@@ -52,7 +52,7 @@ export default function PickMember({ visible, members, word = 'member', onClose,
 }
 
 const s = StyleSheet.create({
-  scrim: { flex: 1, backgroundColor: 'rgba(15,23,42,0.4)' },
+  scrim: { flex: 1, backgroundColor: 'rgba(28, 25, 23,0.4)' },
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: 28 },
   grip: { alignSelf: 'center', width: 40, height: 4, borderRadius: 99, marginBottom: 12 },
   title: { fontSize: 17, fontWeight: '700', marginBottom: 10 },

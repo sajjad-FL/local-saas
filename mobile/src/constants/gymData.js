@@ -32,9 +32,9 @@ export function getRenewalThreshold(daysLeft) {
     return {
       color: 'gray',
       badgeClass: 'gray',
-      bgSoft: '#F1F5F9',
-      textColor: '#64748B',
-      borderColor: '#E2E8F0',
+      bgSoft: '#F7F0E3',
+      textColor: '#78716C',
+      borderColor: '#EFE4D2',
       label: 'No renewal date',
       pulse: false,
     };

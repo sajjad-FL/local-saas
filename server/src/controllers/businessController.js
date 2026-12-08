@@ -1,5 +1,5 @@
 import { User, Business, Member, Due, Payment, Subscription, Plan, Group, Room, Reminder, Expense, Attendance } from '../models/index.js';
-import { mine } from '../middlewares/authMiddleware.js';
+import { mine, readOnlyBlocked } from '../middlewares/authMiddleware.js';
 import { memberBalances } from '../services/billingService.js';
 import { Staff } from '../models/index.js';
 import { accessFor, syncStaff, importLegacyStaff, cleanPhone } from '../services/staffService.js';
@@ -13,10 +13,19 @@ export async function getBusinesses(req, res, next) {
   }
 }
 
-const TYPES = ['gym', 'hostel', 'mess', 'tuition'];
+export const TYPES = ['gym', 'hostel', 'mess', 'tuition', 'shop'];
+
+// hostels rarely take daily attendance and shops have no one to mark present:
+// off until the owner turns it on in Settings
+export const attendanceDefault = (type) => !['hostel', 'shop'].includes(type);
 
 export async function createBusiness(req, res, next) {
   try {
+    const blocked = await Business.findOne({ ownerId: req.userId, writeEnabled: false });
+    if (blocked) {
+      const me = await User.findById(req.userId).select('role');
+      if (me?.role !== 'admin') return readOnlyBlocked(blocked, res);
+    }
     const { type, copyFrom } = req.body;
     const name = String(req.body.name || '').trim();
     if (!name) return res.status(400).json({ error: 'name is required' });
@@ -32,8 +41,7 @@ export async function createBusiness(req, res, next) {
       source = await Business.findOne({ _id: copyFrom, ownerId: req.userId }).catch(() => null);
       if (!source) return res.status(404).json({ error: 'business to copy from not found' });
     }
-    // hostels rarely take daily attendance: off until the owner turns it on in Settings
-    const business = await Business.create({ ownerId: req.userId, name, type, attendanceEnabled: type !== 'hostel' });
+    const business = await Business.create({ ownerId: req.userId, name, type, attendanceEnabled: attendanceDefault(type) });
     if (source) {
       // plans and batches only — members and money are never copied
       const [plans, groups] = await Promise.all([Plan.find({ businessId: source._id }), Group.find({ businessId: source._id })]);

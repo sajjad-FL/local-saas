@@ -156,7 +156,7 @@ function DailyAttendance({ navigation }) {
   const tabs = [
     { id: 'notin', label: isGym ? (isToday ? 'Not in yet' : "Didn't come") : 'Not marked', dot: '#D97706', count: notIn.length },
     { id: 'in', label: isGym ? 'Checked in' : 'Present', dot: '#16A34A', count: present.length },
-    !isGym && { id: 'absent', label: 'Absent', dot: '#94A3B8', count: absent.length },
+    !isGym && { id: 'absent', label: 'Absent', dot: '#A8A29E', count: absent.length },
     { id: 'away', label: `Not coming ${awayDays}+ days`, dot: '#DC2626', count: away ? away.members.length : '–' },
   ].filter(Boolean);
   const cards = [
@@ -343,13 +343,13 @@ function DailyAttendance({ navigation }) {
                       <Text style={[styles.meta, { color: c.textMuted }]} numberOfLines={1}>
                         {m.status === 'present'
                           ? `${timeOf(m.at)} · ${m.method === 'staff' && m.markedBy ? `marked by ${m.markedBy}` : { qr: 'scanned QR', biometric: 'machine', staff: 'by staff' }[m.method] || 'marked'}`
-                          : info || 'No plan'}
+                          : <>{info || 'No plan'}{last.text ? <Text style={{ color: last.red ? c.moneyRed : c.textMuted, fontWeight: last.red ? '500' : '400' }}> · {last.text}</Text> : null}</>}
                       </Text>
                     </View>
                     {canMark && (isGym ? (
                       m.status === 'present'
-                        ? <TouchableOpacity onPress={() => handleMark(m._id, null)} style={[styles.gymBtn, { borderColor: c.border, backgroundColor: c.card }]}><Text style={{ fontWeight: '600', color: c.text }}>Undo</Text></TouchableOpacity>
-                        : <TouchableOpacity onPress={() => handleMark(m._id, 'present')} style={[styles.gymBtn, { backgroundColor: c.primary, borderColor: c.primary }]}><Text style={{ fontWeight: '600', color: '#fff' }}>Check in</Text></TouchableOpacity>
+                        ? <TouchableOpacity onPress={() => handleMark(m._id, null)} style={[styles.gymBtn, { borderColor: c.border, backgroundColor: c.card }]}><Text style={{ fontSize: 12.5, fontWeight: '600', color: c.text }}>Undo</Text></TouchableOpacity>
+                        : <TouchableOpacity onPress={() => handleMark(m._id, 'present')} style={[styles.gymBtn, { backgroundColor: c.primary, borderColor: c.primary }]}><Text style={{ fontSize: 12.5, fontWeight: '600', color: '#fff' }}>Check in</Text></TouchableOpacity>
                     ) : (
                       <View style={[styles.toggle, { borderColor: c.border }]}>
                         <TouchableOpacity accessibilityLabel={`${m.name} present`} accessibilityState={{ selected: m.status === 'present' }}
@@ -365,7 +365,6 @@ function DailyAttendance({ navigation }) {
                       </View>
                     ))}
                   </View>
-                  {m.status !== 'present' && <Text style={[styles.last, { color: last.red ? c.moneyRed : c.textMuted, fontWeight: last.red ? '500' : '400' }]}>{last.text}</Text>}
                 </View>
               );
             })}
@@ -397,9 +396,9 @@ function CheckinQR({ biz, theme }) {
     if (!url) return;
     const svg = await qrSvg(url);
     const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-      <style>body{font-family:-apple-system,Roboto,sans-serif;text-align:center;padding:48px 24px;color:#0F172A}
-      h1{font-size:40px;margin:0 0 8px}.sub{font-size:24px;color:#475569;margin:0 0 28px}
-      .code svg{width:70%;max-width:420px;height:auto}p{font-size:18px;color:#334155;max-width:520px;margin:28px auto 0}</style></head>
+      <style>body{font-family:-apple-system,Roboto,sans-serif;text-align:center;padding:48px 24px;color:#1C1917}
+      h1{font-size:40px;margin:0 0 8px}.sub{font-size:24px;color:#57534E;margin:0 0 28px}
+      .code svg{width:70%;max-width:420px;height:auto}p{font-size:18px;color:#44403C;max-width:520px;margin:28px auto 0}</style></head>
       <body><h1>${biz.name.replace(/</g, '&lt;')}</h1><p class="sub">Scan to check in</p><div class="code">${svg}</div>
       <p>Open your phone camera, point it at the code, then enter your mobile number.</p></body></html>`;
     if (Platform.OS === 'web') {
@@ -514,19 +513,19 @@ const styles = StyleSheet.create({
   searchInput: { flex: 1, fontSize: 15, paddingVertical: 0 },
   seg: { flexDirection: 'row', gap: 4, padding: 3, borderRadius: 10 },
   segBtn: { height: 30, paddingHorizontal: 12, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  allBtn: { flexBasis: '100%', height: 40, borderWidth: 1, borderRadius: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  allBtn: { alignSelf: 'flex-start', height: 32, borderWidth: 1, borderRadius: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12 },
   empty: { textAlign: 'center', paddingVertical: 24, fontSize: 13.5 },
-  row: { borderTopWidth: 1, paddingVertical: 12, paddingHorizontal: 2, gap: 4 },
-  rowTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  row: { borderTopWidth: 1, paddingVertical: 8, paddingHorizontal: 2 },
+  rowTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   who: { flex: 1, minWidth: 0 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  name: { fontSize: 15, fontWeight: '600' },
-  meta: { fontSize: 12.5, marginTop: 1 },
+  name: { fontSize: 14, fontWeight: '600' },
+  meta: { fontSize: 12, marginTop: 1 },
   owes: { height: 20, paddingHorizontal: 7, borderRadius: 99, justifyContent: 'center' },
-  last: { fontSize: 12.5, paddingLeft: 44 },
+  last: { fontSize: 12, paddingLeft: 42 },
   toggle: { flexDirection: 'row', borderWidth: 1, borderRadius: 8, overflow: 'hidden' },
-  toggleBtn: { height: 42, width: 44, alignItems: 'center', justifyContent: 'center' },
-  gymBtn: { minWidth: 96, height: 40, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  toggleBtn: { height: 34, width: 42, alignItems: 'center', justifyContent: 'center' },
+  gymBtn: { minWidth: 74, height: 32, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   iconBtn: { width: 36, height: 36, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   waBtn: { height: 36, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
   importBtn: {

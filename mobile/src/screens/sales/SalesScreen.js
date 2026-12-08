@@ -152,7 +152,7 @@ export default function SalesScreen({ navigation }) {
             const on = period === id;
             return (
               <TouchableOpacity key={id} onPress={() => { setPeriod(id); setShowAll(false); }} accessibilityState={{ selected: on }}
-                style={[styles.segBtn, on && { backgroundColor: c.card, shadowColor: '#0F172A', shadowOpacity: 0.12, shadowRadius: 2, shadowOffset: { width: 0, height: 1 }, elevation: 1 }]}>
+                style={[styles.segBtn, on && { backgroundColor: c.card, shadowColor: '#1C1917', shadowOpacity: 0.12, shadowRadius: 2, shadowOffset: { width: 0, height: 1 }, elevation: 1 }]}>
                 <Text style={{ fontSize: 12.5, fontWeight: '600', color: on ? c.text : c.textSecondary }} numberOfLines={1}>{label}</Text>
               </TouchableOpacity>
             );

@@ -38,8 +38,8 @@ async function sendWhatsApp(phone, text) {
 
 // Every member owing money gets one reminder, at most once per the business's spacing (3/5/7 days).
 export async function sendReminders(now = new Date()) {
-  // owner can switch automated member reminders off in Settings
-  for (const biz of await Business.find({ 'notifications.renewalReminders': { $ne: false }, status: { $ne: 'suspended' } })) {
+  // owner can switch automated member reminders off in Settings; paused or view-only businesses do not send reminders
+  for (const biz of await Business.find({ 'notifications.renewalReminders': { $ne: false }, status: { $ne: 'suspended' }, writeEnabled: { $ne: false } })) {
     const [bal, members, recent] = await Promise.all([
       memberBalances(biz._id),
       Member.find({ businessId: biz._id, status: 'active', phone: { $nin: [null, ''] } }),

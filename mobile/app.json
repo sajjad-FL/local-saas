@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "LocalSaaS",
+    "name": "Quivom",
     "slug": "drivek",
     "scheme": "localsaas",
     "version": "1.0.0",
@@ -14,7 +14,7 @@
     "android": {
       "package": "com.localsaas.app",
       "adaptiveIcon": {
-        "backgroundColor": "#5B3DF5",
+        "backgroundColor": "#A8600A",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"

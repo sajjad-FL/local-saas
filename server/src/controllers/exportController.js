@@ -137,7 +137,7 @@ export async function exportBalancesCsv(req, res, next) {
     const daysSince = (d) => Math.max(0, Math.round((new Date(`${today}T00:00:00Z`) - new Date(`${day(d)}T00:00:00Z`)) / 86400000));
 
     const isHostel = biz.type === 'hostel';
-    const groupWord = { gym: 'Batch', tuition: 'Batch', mess: 'Group', hostel: 'Building' }[biz.type] || 'Group';
+    const groupWord = { gym: 'Batch', tuition: 'Batch', mess: 'Group', hostel: 'Building', shop: 'Group' }[biz.type] || 'Group';
     const showGroup = groupCount > 0;
     const showAttendance = biz.attendanceEnabled !== false;
 

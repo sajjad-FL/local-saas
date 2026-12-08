@@ -21,6 +21,8 @@ import { getAttendanceDay, markAttendance, markAllPresent, checkinLink, importAt
 import { getExpenses, createExpense, deleteExpense } from '../controllers/expenseController.js';
 import { getCatalogue, createCatalogueItem, updateCatalogueItem, deleteCatalogueItem, getSales, exportSalesCsv } from '../controllers/catalogueController.js';
 import { getEnquiries, createEnquiry, updateEnquiry, deleteEnquiry } from '../controllers/enquiryController.js';
+import { productRoutes } from '../addons/productRoutes.js';
+import { storeRoutes } from '../addons/storeRoutes.js';
 import { exportPaymentsCsv, exportBalancesCsv, exportDuesCsv, exportExpensesCsv, exportBackupJson } from '../controllers/exportController.js';
 
 export const businessRoutes = Router();
@@ -102,5 +104,9 @@ businessRoutes.get('/:bizId/export/dues.csv', exportDuesCsv);
 businessRoutes.get('/:bizId/export/expenses.csv', exportExpensesCsv);
 businessRoutes.get('/:bizId/export/backup.json', exportBackupJson);
 
-export default businessRoutes;
 
+// Add-ons (switched on per business by the platform admin)
+businessRoutes.use('/:bizId/elqivo', productRoutes); // Product QR: the ELQIVO app
+businessRoutes.use('/:bizId/store', storeRoutes);    // Store QR: public page with review/social links
+
+export default businessRoutes;

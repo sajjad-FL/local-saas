@@ -29,6 +29,24 @@ export async function requireAdmin(req, res, next) {
 // A business paused by the platform admin: nothing works until it's resumed
 const paused = (biz, res) => res.status(403).json({ error: 'this business is paused', suspended: true, reason: biz.suspendedReason || null });
 
+// Write operations disabled by platform admin: owner/staff can view everything, but cannot add/edit/delete/notify
+const isWriteMethod = (req) => !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+export const readOnlyBlocked = (biz, res) => res.status(403).json({
+  error: biz?.readOnlyReason
+    ? `View-only mode: ${biz.readOnlyReason}. Write operations are disabled.`
+    : 'View-only mode: Write operations are disabled by admin. You can only view data.',
+  readOnly: true,
+  reason: biz?.readOnlyReason || null,
+});
+
+async function checkWriteAllowed(req, res, biz) {
+  if (biz.writeEnabled !== false || !isWriteMethod(req)) return true;
+  const user = await User.findById(req.userId).select('role');
+  if (user?.role === 'admin') return true;
+  readOnlyBlocked(biz, res);
+  return false;
+}
+
 // Ownership filter: business is owned by user or user is in staffIds
 export const mine = (userId) => ({ $or: [{ ownerId: userId }, { staffIds: userId }] });
 
@@ -49,6 +67,7 @@ export async function resolveBizParam(req, res, next, id) {
     const biz = await Business.findOne({ _id: id, ...mine(req.userId) });
     if (!biz) return res.status(404).json({ error: 'business not found' });
     if (biz.status === 'suspended') return paused(biz, res);
+    if (!(await checkWriteAllowed(req, res, biz))) return;
     if (!(await checkAccess(req, res, biz))) return;
     req.business = biz;
     next();
@@ -64,6 +83,7 @@ export async function resolveMemberParam(req, res, next, id) {
     const biz = member && await Business.findOne({ _id: member.businessId, ...mine(req.userId) });
     if (!biz) return res.status(404).json({ error: 'member not found' });
     if (biz.status === 'suspended') return paused(biz, res);
+    if (!(await checkWriteAllowed(req, res, biz))) return;
     if (!(await checkAccess(req, res, biz))) return;
     req.member = member;
     req.business = biz;

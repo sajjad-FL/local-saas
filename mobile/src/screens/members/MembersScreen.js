@@ -297,7 +297,7 @@ export default function MembersScreen({ navigation, route }) {
                   onPress={() => (picking ? togglePick(m._id) : navigation.navigate('MemberDetail', { id: m._id }))}
                   onLongPress={() => { setPicking(true); setPicked(new Set([m._id])); }}
                   left={picking ? (
-                    <View style={[styles.box, { borderColor: on ? c.primary : '#CBD5E1', backgroundColor: on ? c.primary : 'transparent' }]}>
+                    <View style={[styles.box, { borderColor: on ? c.primary : '#D6D3D1', backgroundColor: on ? c.primary : 'transparent' }]}>
                       {on ? <Icon name="checkmark" size={14} color="#fff" /> : null}
                     </View>
                   ) : null}
@@ -376,7 +376,7 @@ export default function MembersScreen({ navigation, route }) {
           <View style={styles.toastTick}><Icon name="checkmark" size={15} color="#fff" /></View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }} numberOfLines={1}>{rupees(toast.amt)} from {toast.m.name}</Text>
-            <Text style={{ color: '#94A3B8', fontSize: 12 }}>{toast.left > 0 ? `${rupees(toast.left)} still due` : 'Paid in full'} · {MODE_NAME[toast.mode]}</Text>
+            <Text style={{ color: '#A8A29E', fontSize: 12 }}>{toast.left > 0 ? `${rupees(toast.left)} still due` : 'Paid in full'} · {MODE_NAME[toast.mode]}</Text>
           </View>
           {toast.m.phone ? (
             <TouchableOpacity
@@ -390,7 +390,7 @@ export default function MembersScreen({ navigation, route }) {
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity onPress={() => setToast(null)} accessibilityLabel="Close" style={{ padding: 4 }}>
-            <Icon name="close" size={15} color="#94A3B8" />
+            <Icon name="close" size={15} color="#A8A29E" />
           </TouchableOpacity>
         </View>
       )}
@@ -567,16 +567,16 @@ const styles = StyleSheet.create({
   fill: { height: 38, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, justifyContent: 'center' },
   empty: { padding: 24, borderRadius: 16, borderWidth: 1, borderStyle: 'dashed' },
   tip: { textAlign: 'center', fontSize: 12, opacity: 0.8 },
-  bottom: { position: 'absolute', left: 12, right: 12, bottom: 12, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, paddingLeft: 14, borderRadius: 18, borderWidth: 1, shadowColor: '#0F172A', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
+  bottom: { position: 'absolute', left: 12, right: 12, bottom: 12, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, paddingLeft: 14, borderRadius: 18, borderWidth: 1, shadowColor: '#1C1917', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
   remindAll: { height: 44, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#16A34A', flexDirection: 'row', alignItems: 'center', gap: 6 },
-  toast: { position: 'absolute', left: 12, right: 12, top: 12, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 16, backgroundColor: '#0F172A', shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 10 },
+  toast: { position: 'absolute', left: 12, right: 12, top: 12, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 16, backgroundColor: '#1C1917', shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 10 },
   toastTick: { width: 28, height: 28, borderRadius: 14, backgroundColor: '#16A34A', alignItems: 'center', justifyContent: 'center' },
   toastGo: { height: 36, paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#22C55E', flexDirection: 'row', alignItems: 'center', gap: 5 },
-  menuScrim: { flex: 1, backgroundColor: 'rgba(15,23,42,0.25)', alignItems: 'flex-end', paddingTop: 120, paddingRight: 16 },
-  menu: { width: 240, borderRadius: 16, borderWidth: 1, padding: 6, shadowColor: '#0F172A', shadowOpacity: 0.16, shadowRadius: 16, shadowOffset: { width: 0, height: 10 }, elevation: 10 },
+  menuScrim: { flex: 1, backgroundColor: 'rgba(28, 25, 23,0.25)', alignItems: 'flex-end', paddingTop: 120, paddingRight: 16 },
+  menu: { width: 240, borderRadius: 16, borderWidth: 1, padding: 6, shadowColor: '#1C1917', shadowOpacity: 0.16, shadowRadius: 16, shadowOffset: { width: 0, height: 10 }, elevation: 10 },
   menuItem: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 46, paddingHorizontal: 10, borderRadius: 10 },
   menuIcon: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  sheetScrim: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)' },
+  sheetScrim: { flex: 1, backgroundColor: 'rgba(28, 25, 23,0.45)' },
   sheet: { borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 24 },
   grip: { width: 40, height: 4, borderRadius: 99, backgroundColor: '#D8DCE6', alignSelf: 'center', marginBottom: 12 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },

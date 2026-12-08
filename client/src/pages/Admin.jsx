@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { api, rupees, waLink } from '../api.js';
 import {
   Avatar, ShieldIcon, SearchIcon, XIcon, PhoneIcon, WhatsAppIcon, CopyIcon, LogOutIcon,
-  PauseIcon, PlayIcon, ChevronIcon, BIZ_TYPES,
+  PauseIcon, PlayIcon, ChevronIcon, PlusIcon, BIZ_TYPES,
   Loader,
 } from '../ui.jsx';
 
@@ -19,7 +19,19 @@ const ACTIONS = {
   suspend_owner: 'Paused all businesses of',
   resume_owner: 'Resumed all businesses of',
   reset_password: 'Reset password for',
+  disable_write: 'Disabled write access for',
+  enable_write: 'Enabled write access for',
+  disable_owner_write: 'Disabled write access for all businesses of',
+  enable_owner_write: 'Enabled write access for all businesses of',
+  addon_on: 'Switched on an add-on for',
+  addon_off: 'Switched off an add-on for',
+  create_account: 'Created the account of',
 };
+// Paid extras the admin switches on per business (server: Business.addons)
+const ADDONS = [
+  ['storeQr', 'Store QR page', 'One QR for the shop: customers see Google review, Instagram, Facebook, WhatsApp and directions. Owner fills the links in Settings.'],
+  ['productQr', 'Product QR (ELQIVO app)', 'Products with photos and a certificate QR per product, made in the ELQIVO phone app with the owner’s usual login.'],
+];
 const REASONS = ['Platform fee not paid', 'Requested by the owner', 'Account under review'];
 
 // Platform admin: every business and owner on this Local SaaS, with pause/resume and support tools
@@ -65,12 +77,13 @@ export default function AdminPanel({ me, onLogout, hasBusiness }) {
 
 function Overview({ onOpen }) {
   const { data: s } = useQuery({ queryKey: ['admin', 'stats'], queryFn: () => api('/admin/stats') });
-  const { data: paused = [] } = useQuery({ queryKey: ['admin', 'businesses', '', 'suspended', ''], queryFn: () => api('/admin/businesses?status=suspended') });
+  const { data: paused = [] } = useQuery({ queryKey: ['admin', 'businesses', '', 'suspended', '', ''], queryFn: () => api('/admin/businesses?status=suspended') });
+  const { data: readOnly = [] } = useQuery({ queryKey: ['admin', 'businesses', '', 'active', '', 'disabled'], queryFn: () => api('/admin/businesses?status=active&write=disabled') });
   if (!s) return <div className="card skeleton" style={{ minHeight: 200 }} aria-hidden="true" />;
   return (
     <>
       <div className="money-cards">
-        <div className="money-card"><span className="money-label">Businesses</span><b>{s.businesses}</b><span className="muted small">{s.active} running · {s.suspended} paused</span></div>
+        <div className="money-card"><span className="money-label">Businesses</span><b>{s.businesses}</b><span className="muted small">{s.active} running · {s.readOnly || 0} view-only · {s.suspended} paused</span></div>
         <div className="money-card"><span className="money-label">Owners</span><b>{s.owners}</b><span className="muted small">{s.users} accounts in total</span></div>
         <div className="money-card"><span className="money-label">Active members</span><b>{s.activeMembers.toLocaleString('en-IN')}</b><span className="muted small">across all businesses</span></div>
         <div className="money-card"><span className="money-label">Collected this month</span><b className="green-text">{rupees(s.receivedThisMonth)}</b><span className="muted small">{s.paymentsThisMonth} payments recorded</span></div>
@@ -78,6 +91,11 @@ function Overview({ onOpen }) {
       <div className="analytics-card admin-types">
         <span className="muted small">New in the last 30 days: <b>{s.newBusinesses30d}</b></span>
         {Object.entries(s.byType).map(([t, n]) => <span key={t} className="badge gray">{typeLabel(t)}: {n}</span>)}
+      </div>
+      <div className="analytics-card">
+        <h3 className="analytics-card-title">View-only businesses (writes blocked)</h3>
+        {!readOnly.length && <p className="muted small" style={{ margin: '6px 0 0' }}>None. All active businesses have write access.</p>}
+        {readOnly.map((b) => <BizRow key={b._id} b={b} onOpen={onOpen} />)}
       </div>
       <div className="analytics-card">
         <h3 className="analytics-card-title">Paused businesses</h3>
@@ -88,23 +106,78 @@ function Overview({ onOpen }) {
   );
 }
 
-function BizRow({ b, onOpen }) {
+function WriteSwitch({ businessId, enabled, label = 'Write' }) {
+  const qc = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: () => api(`/admin/businesses/${businessId}/write`, {
+      method: 'POST',
+      body: { enabled: !enabled, reason: !enabled ? '' : 'Platform fee pending' },
+    }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin'] }),
+  });
   return (
-    <button type="button" className="admin-row" onClick={() => onOpen(b._id)}>
-      <Avatar name={b.name} />
-      <span className="admin-row-main">
-        <b>{b.name}</b>
-        <span className="muted small">{typeLabel(b.type)} · {b.owner ? `${b.owner.name || 'Owner'} · ${b.owner.phone}` : 'no owner'}</span>
-        {b.status === 'suspended' && <span className="red-text small">Paused {fmt(b.suspendedAt)}: {b.suspendedReason}</span>}
-      </span>
-      <span className="admin-row-nums hide-sm">
-        <span><b>{b.activeMembers}</b> members</span>
-        <span><b>{rupees(b.receivedThisMonth)}</b> this month</span>
-        <span className="muted small">last payment {fmt(b.lastPayment)}</span>
-      </span>
-      <span className={`badge ${b.status === 'suspended' ? 'red' : 'green'}`}>{b.status === 'suspended' ? 'Paused' : 'Running'}</span>
-      <ChevronIcon size={16} />
+    <label className="admin-write-toggle" onClick={(e) => e.stopPropagation()} title={enabled ? 'Turn off to block all write operations (view-only)' : 'Turn on to allow write operations'}>
+      <span className="muted small">{label}</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        aria-label={`Toggle write access (${enabled ? 'enabled' : 'disabled'})`}
+        disabled={toggle.isPending}
+        className={`admin-switch ${enabled ? 'on' : 'off'}`}
+        onClick={() => toggle.mutate()}
+      >
+        <span className="admin-switch-thumb" />
+      </button>
+    </label>
+  );
+}
+
+function AddonSwitch({ businessId, addon, enabled }) {
+  const qc = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: () => api(`/admin/businesses/${businessId}/addons`, { method: 'POST', body: { [addon]: !enabled } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin'] }),
+  });
+  return (
+    <button type="button" role="switch" aria-checked={enabled} aria-label={`Toggle ${addon}`} disabled={toggle.isPending}
+      className={`admin-switch ${enabled ? 'on' : 'off'}`} onClick={() => toggle.mutate()}>
+      <span className="admin-switch-thumb" />
     </button>
+  );
+}
+
+function BizRow({ b, onOpen }) {
+  const writeOn = b.writeEnabled !== false;
+  return (
+    <div className="admin-row">
+      <button type="button" className="admin-row-hit" onClick={() => onOpen(b._id)}>
+        <Avatar name={b.name} />
+        <span className="admin-row-main">
+          <b>{b.name}</b>
+          <span className="muted small">{typeLabel(b.type)} · {b.owner ? `${b.owner.name || 'Owner'} · ${b.owner.phone}` : 'no owner'}</span>
+          {b.status === 'suspended' && <span className="red-text small">Paused {fmt(b.suspendedAt)}: {b.suspendedReason}</span>}
+          {b.status !== 'suspended' && !writeOn && <span className="amber-text small">View-only since {fmt(b.readOnlyAt)}: {b.readOnlyReason || 'Writes disabled'}</span>}
+          {ADDONS.some(([k]) => b.addons?.[k]) && (
+            <span className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+              {ADDONS.filter(([k]) => b.addons?.[k]).map(([k, label]) => <span key={k} className="badge gray">{label}</span>)}
+            </span>
+          )}
+        </span>
+        <span className="admin-row-nums hide-sm">
+          <span><b>{b.activeMembers}</b> members</span>
+          <span><b>{rupees(b.receivedThisMonth)}</b> this month</span>
+          <span className="muted small">last payment {fmt(b.lastPayment)}</span>
+        </span>
+        <span className={`badge ${b.status === 'suspended' ? 'red' : !writeOn ? 'amber' : 'green'}`}>
+          {b.status === 'suspended' ? 'Paused' : !writeOn ? 'View-only' : 'Running'}
+        </span>
+      </button>
+      <WriteSwitch businessId={b._id} enabled={writeOn} />
+      <button type="button" className="icon-btn" onClick={() => onOpen(b._id)} aria-label={`Open ${b.name}`}>
+        <ChevronIcon size={16} />
+      </button>
+    </div>
   );
 }
 
@@ -112,9 +185,10 @@ function Businesses({ onOpen }) {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [type, setType] = useState('');
+  const [write, setWrite] = useState('');
   const { data: list } = useQuery({
-    queryKey: ['admin', 'businesses', q, status, type],
-    queryFn: () => api(`/admin/businesses?${new URLSearchParams({ q, status, type })}`),
+    queryKey: ['admin', 'businesses', q, status, type, write],
+    queryFn: () => api(`/admin/businesses?${new URLSearchParams({ q, status, type, write })}`),
     placeholderData: (prev) => prev,
   });
   return (
@@ -126,6 +200,9 @@ function Businesses({ onOpen }) {
         </div>
         <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
           <option value="">All statuses</option><option value="active">Running</option><option value="suspended">Paused</option>
+        </select>
+        <select value={write} onChange={(e) => setWrite(e.target.value)} aria-label="Write access">
+          <option value="">All access</option><option value="enabled">Write allowed</option><option value="disabled">View-only</option>
         </select>
         <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Type">
           <option value="">All types</option>
@@ -175,6 +252,33 @@ function BusinessDetail({ id, onClose }) {
                 <button type="button" className="btn-secondary red-text" onClick={() => setPausing(true)}><PauseIcon size={14} /> Pause service</button>
               </div>
             )}
+
+            <div className={`admin-status ${b.writeEnabled === false ? 'readonly' : ''}`}>
+              <div className="row" style={{ width: '100%', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <b>{b.writeEnabled === false ? 'View-only mode (writes blocked)' : 'Write access allowed'}</b>
+                  <div className="small muted">
+                    {b.writeEnabled === false
+                      ? `Owner & staff can only view data since ${fmt(b.readOnlyAt)}. Adding users, products, payments, or sending notifications is blocked.`
+                      : 'Turn off to stop the owner and staff from adding members, products, payments, or sending notifications while still letting them view data.'}
+                  </div>
+                </div>
+                <WriteSwitch businessId={b._id} enabled={b.writeEnabled !== false} label={b.writeEnabled === false ? 'Off' : 'On'} />
+              </div>
+            </div>
+
+            <div className="admin-status">
+              <div><b>Add-ons</b></div>
+              {ADDONS.map(([key, label, hint]) => (
+                <div key={key} className="row" style={{ width: '100%', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                  <div>
+                    <b className="small">{label}</b>
+                    <div className="small muted">{hint}</div>
+                  </div>
+                  <AddonSwitch businessId={b._id} addon={key} enabled={!!b.addons?.[key]} />
+                </div>
+              ))}
+            </div>
 
             <div className="admin-facts">
               <div><span>Active members</span><b>{b.activeMembers}</b><small>{b.totalMembers} ever</small></div>
@@ -251,12 +355,14 @@ function Owners() {
   const [q, setQ] = useState('');
   const [pausing, setPausing] = useState(null);
   const [resetFor, setResetFor] = useState(null);
-  const [temp, setTemp] = useState(null); // { owner, password }
+  const [temp, setTemp] = useState(null); // { owner, password, isNew }
   const [copied, setCopied] = useState(false);
+  const [creating, setCreating] = useState(false);
   const { data: list } = useQuery({ queryKey: ['admin', 'owners', q], queryFn: () => api(`/admin/owners?q=${encodeURIComponent(q)}`), placeholderData: (p) => p });
   const refresh = () => qc.invalidateQueries({ queryKey: ['admin'] });
   const pause = useMutation({ mutationFn: ({ id, reason }) => api(`/admin/owners/${id}/suspend`, { method: 'POST', body: { reason } }), onSuccess: () => { setPausing(null); refresh(); } });
   const resume = useMutation({ mutationFn: (id) => api(`/admin/owners/${id}/resume`, { method: 'POST' }), onSuccess: refresh });
+  const toggleWrite = useMutation({ mutationFn: ({ id, enabled }) => api(`/admin/owners/${id}/write`, { method: 'POST', body: { enabled, reason: 'Platform fee pending' } }), onSuccess: refresh });
   const reset = useMutation({
     mutationFn: (o) => api(`/admin/owners/${o._id}/reset-password`, { method: 'POST' }),
     onSuccess: (d, o) => { setResetFor(null); setCopied(false); setTemp({ owner: o, password: d.tempPassword }); refresh(); },
@@ -269,6 +375,7 @@ function Owners() {
           <SearchIcon size={14} className="search-icon" />
           <input type="search" placeholder="Name, phone or business" aria-label="Search owners" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
+        <button type="button" className="btn" onClick={() => setCreating(true)}><PlusIcon size={14} /> New account</button>
       </div>
       <p className="muted small" style={{ margin: '10px 0 2px' }}>{list ? `${list.length} account${list.length === 1 ? '' : 's'}` : 'Loading…'}</p>
       {list?.map((o) => (
@@ -279,9 +386,15 @@ function Owners() {
             <span className="muted small">{o.phone} · joined {fmt(o.joinedAt)}</span>
             <span className="small">{o.businesses ? `${o.businesses} business${o.businesses === 1 ? '' : 'es'}: ${o.businessNames.join(', ')}` : <span className="muted">No business of their own (staff or not set up)</span>}</span>
             {o.suspended > 0 && <span className="red-text small">{o.suspended} paused</span>}
+            {o.readOnly > 0 && <span className="amber-text small">{o.readOnly} view-only</span>}
           </span>
           {o.role !== 'admin' && (
             <span className="admin-row-actions">
+              {o.businesses > 0 && (
+                o.readOnly > 0
+                  ? <button type="button" className="btn-secondary" disabled={toggleWrite.isPending} onClick={() => toggleWrite.mutate({ id: o._id, enabled: true })}>Allow writes</button>
+                  : <button type="button" className="btn-secondary amber-text" disabled={toggleWrite.isPending} onClick={() => toggleWrite.mutate({ id: o._id, enabled: false })}>View-only</button>
+              )}
               {o.suspended > 0
                 ? <button type="button" className="btn-secondary" disabled={resume.isPending} onClick={() => resume.mutate(o._id)}><PlayIcon size={14} /> Resume all</button>
                 : o.businesses > 0 && <button type="button" className="btn-secondary red-text" onClick={() => setPausing(o)}><PauseIcon size={14} /> Pause all</button>}
@@ -310,17 +423,23 @@ function Owners() {
             </motion.div>
           </div>
         )}
+        {creating && (
+          <NewAccountDialog onClose={() => setCreating(false)}
+            onCreated={(d) => { setCreating(false); setCopied(false); setTemp({ owner: d.owner, password: d.tempPassword, isNew: true, business: d.business }); refresh(); }} />
+        )}
         {temp && (
           <div className="modal-overlay" onClick={() => setTemp(null)}>
             <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }} className="modal-content" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
-              <h3 className="form-title" style={{ marginTop: 0 }}>Temporary password</h3>
-              <p className="small muted">For {temp.owner.name || temp.owner.phone} ({temp.owner.phone}). It's shown only now: send it to them.</p>
+              <h3 className="form-title" style={{ marginTop: 0 }}>{temp.isNew ? 'Account created' : 'Temporary password'}</h3>
+              <p className="small muted">For {temp.owner.name || temp.owner.phone} ({temp.owner.phone}){temp.business ? `, ${temp.business.name}` : ''}. It's shown only now: send it to them. They'll set their own password when they first log in.</p>
               <div className="admin-temp"><code>{temp.password}</code>
                 <button type="button" className="btn-secondary" onClick={() => { navigator.clipboard?.writeText(temp.password); setCopied(true); }}><CopyIcon size={14} /> {copied ? 'Copied' : 'Copy'}</button>
               </div>
               <div className="expense-form-actions">
                 <a className="btn btn-secondary" target="_blank" rel="noreferrer"
-                  href={waLink(temp.owner.phone, `Hi ${temp.owner.name || ''}, your Local SaaS password was reset. Log in with ${temp.owner.phone} and this temporary password: ${temp.password}`)}>
+                  href={waLink(temp.owner.phone, temp.isNew
+                    ? `Hi ${temp.owner.name || ''}, your Quivom account for ${temp.business?.name || 'your business'} is ready. Log in at ${window.location.origin}/login with your number ${temp.owner.phone} and this temporary password: ${temp.password} — you'll be asked to set your own password.`
+                    : `Hi ${temp.owner.name || ''}, your Quivom password was reset. Log in at ${window.location.origin}/login with ${temp.owner.phone} and this temporary password: ${temp.password} — you'll be asked to set a new one.`)}>
                   <WhatsAppIcon size={15} /> Send on WhatsApp
                 </a>
                 <button type="button" className="btn" onClick={() => setTemp(null)}>Done</button>
@@ -329,6 +448,48 @@ function Owners() {
           </div>
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+// The only way an owner gets an account: made here with their first business, then the
+// phone + temporary password are sent to them (they must change it at first login).
+function NewAccountDialog({ onClose, onCreated }) {
+  const [f, setF] = useState({ name: '', phone: '', businessName: '', type: 'shop', addons: {} });
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const create = useMutation({ mutationFn: () => api('/admin/owners', { method: 'POST', body: f }), onSuccess: onCreated });
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }} className="modal-content" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+        <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
+          <div className="form-header" style={{ marginBottom: 8 }}>
+            <h3 className="form-title" style={{ margin: 0 }}>New account</h3>
+            <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><XIcon size={14} /></button>
+          </div>
+          <p className="small muted" style={{ marginTop: 0 }}>Creates the owner's login and their first business. You'll get a temporary password to send them.</p>
+          <div className="admin-new-grid">
+            <label className="field"><span className="input-label">Owner's name</span><input required value={f.name} onChange={set('name')} placeholder="e.g. Rahul Sharma" /></label>
+            <label className="field"><span className="input-label">Mobile number</span><input required inputMode="numeric" value={f.phone} onChange={set('phone')} placeholder="10 digits" /></label>
+            <label className="field"><span className="input-label">Business name</span><input required value={f.businessName} onChange={set('businessName')} placeholder="e.g. Rahul Textiles" /></label>
+            <label className="field"><span className="input-label">Business type</span>
+              <select value={f.type} onChange={set('type')}>
+                {Object.entries(BIZ_TYPES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+              </select>
+            </label>
+          </div>
+          <span className="input-label" style={{ marginTop: 10 }}>Add-ons</span>
+          {ADDONS.map(([key, label]) => (
+            <label key={key} className="admin-new-addon">
+              <input type="checkbox" checked={!!f.addons[key]} onChange={(e) => setF({ ...f, addons: { ...f.addons, [key]: e.target.checked } })} /> {label}
+            </label>
+          ))}
+          {create.error && <p className="error" role="alert">{create.error.message}</p>}
+          <div className="expense-form-actions">
+            <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn" disabled={create.isPending}>{create.isPending ? 'Creating…' : 'Create account'}</button>
+          </div>
+        </form>
+      </motion.div>
     </div>
   );
 }

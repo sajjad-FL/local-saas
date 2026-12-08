@@ -571,7 +571,7 @@ export default function RoomsScreen({ navigation }) {
         {/* Counts double as filters */}
         <View style={styles.countGrid}>
           {[
-            { id: 'all', label: 'All beds', count: totals.all, color: '#64748B' },
+            { id: 'all', label: 'All beds', count: totals.all, color: '#78716C' },
             { id: 'free', label: 'Available', count: totals.free, color: '#10B981' },
             { id: 'taken', label: 'Occupied', count: totals.taken, color: '#3B82F6' },
             { id: 'overdue', label: 'Overdue', count: totals.overdue, color: '#EF4444' },
@@ -818,7 +818,7 @@ export default function RoomsScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-  sheetScrim: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)' },
+  sheetScrim: { flex: 1, backgroundColor: 'rgba(28, 25, 23,0.45)' },
   sheet: { borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 26 },
   sheetGrip: { width: 40, height: 4, borderRadius: 99, backgroundColor: '#D8DCE6', alignSelf: 'center', marginBottom: 14 },
   sheetBadge: { width: 46, height: 46, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
@@ -833,14 +833,14 @@ const styles = StyleSheet.create({
   firstRoomBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 44, borderRadius: 10, borderWidth: 1, borderStyle: 'dashed', marginBottom: 12 },
   headTitle: { fontSize: 24, fontWeight: '600' },
   headSub: { fontSize: 13.5, marginTop: 2 },
-  addTenantBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 44, borderRadius: 10, backgroundColor: '#5B3DF5', marginBottom: 14 },
+  addTenantBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 44, borderRadius: 10, backgroundColor: '#A8600A', marginBottom: 14 },
   addTenantText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
   chipScroll: { gap: 6, paddingBottom: 12 },
   chip: { height: 34, paddingHorizontal: 14, borderRadius: 99, borderWidth: 1, justifyContent: 'center' },
   chipText: { fontSize: 13, fontWeight: '600' },
   toolRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 },
   segment: { flexDirection: 'row', padding: 3, borderRadius: 8, borderWidth: 1 },
-  segmentActive: { shadowColor: '#0F172A', shadowOpacity: 0.12, shadowRadius: 2, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
+  segmentActive: { shadowColor: '#1C1917', shadowOpacity: 0.12, shadowRadius: 2, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
   segmentText: { fontSize: 13, fontWeight: '700' },
   countGrid: { flexDirection: 'row', gap: 6, marginBottom: 12 },
   countBox: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2, paddingVertical: 8, borderRadius: 12 },
@@ -848,7 +848,7 @@ const styles = StyleSheet.create({
   countLabel: { fontSize: 11.5, fontWeight: '500', marginTop: 1 },
   countValue: { fontSize: 18, fontWeight: '800' },
   headRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
-  addSmall: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 36, paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#5B3DF5' },
+  addSmall: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 36, paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#A8600A' },
   addSmallText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' },
   buildingBtn: { width: 100, height: 42, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, borderRadius: 10, borderWidth: 1 },
   segmentIcon: { width: 36, height: 34, borderRadius: 6, alignItems: 'center', justifyContent: 'center' },

@@ -12,8 +12,9 @@ const KINDS = [
   { key: 'hostel', label: 'Hostel / PG' },
   { key: 'mess', label: 'Mess' },
   { key: 'tuition', label: 'Tuition' },
+  { key: 'shop', label: 'Shop' },
 ];
-const kindLabel = (t) => ({ gym: 'Gym', hostel: 'Hostel', mess: 'Mess', tuition: 'Tuition' }[t] || 'Business');
+const kindLabel = (t) => ({ gym: 'Gym', hostel: 'Hostel', mess: 'Mess', tuition: 'Tuition', shop: 'Shop' }[t] || 'Business');
 const TONES = ['violet', 'blue', 'pink', 'green', 'orange'];
 const initials = (name) => (name || '?').trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
 const roleOf = (o) => (o.isOwner ? (o.staffCount ? `${o.staffCount} staff` : 'Owner') : 'You are staff');

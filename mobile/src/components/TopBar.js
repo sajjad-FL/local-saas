@@ -57,7 +57,7 @@ export default function TopBar({
             onPress={() => businesses.length > 1 && setBizPickerOpen(true)}
             style={styles.brandInfo}>
             <Text style={[styles.brandName, { color: theme.colors.text }]} numberOfLines={1}>
-              {biz?.name || 'LocalSaaS'}
+              {biz?.name || 'Quivom'}
             </Text>
             {businesses.length > 1 && (
               <Icon name="chevron-down" size={13} color={theme.colors.textMuted} />
@@ -97,6 +97,15 @@ export default function TopBar({
           {rightAction}
         </View>
       </View>
+
+      {biz?.status !== 'suspended' && biz?.writeEnabled === false && (
+        <View style={{ backgroundColor: isDark ? 'rgba(217, 119, 6, 0.2)' : '#FEF3C7', borderBottomWidth: 1, borderBottomColor: '#F59E0B', paddingHorizontal: 14, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Icon name="eye-outline" size={16} color={isDark ? '#FBBF24' : '#92400E'} />
+          <Text style={{ flex: 1, fontSize: 12, color: isDark ? '#FDE68A' : '#92400E', fontWeight: '600' }}>
+            View-only mode: Write operations are disabled by admin{biz.readOnlyReason ? ` (${biz.readOnlyReason})` : ''}.
+          </Text>
+        </View>
+      )}
 
       {/* Switch Business Dropdown Modal */}
       {businesses.length > 1 && (

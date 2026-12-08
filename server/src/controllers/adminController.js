@@ -2,6 +2,10 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { User, Business, Member, Payment, AdminLog } from '../models/index.js';
+import { ADDONS } from '../addons/common.js';
+import { createAccount } from './authController.js';
+import { TYPES, attendanceDefault } from './businessController.js';
+import { cleanPhone } from '../services/staffService.js';
 
 // Platform admin: sees every business and owner, pauses and resumes service, resets passwords.
 // Every change is written to AdminLog.
@@ -30,6 +34,10 @@ const businessRow = (b, nums) => ({
   status: b.status || 'active',
   suspendedAt: b.suspendedAt || null,
   suspendedReason: b.suspendedReason || null,
+  writeEnabled: b.writeEnabled !== false,
+  readOnlyAt: b.readOnlyAt || null,
+  readOnlyReason: b.readOnlyReason || null,
+  addons: { productQr: !!b.addons?.productQr, storeQr: !!b.addons?.storeQr },
   owner: b.ownerId ? { _id: b.ownerId._id, name: b.ownerId.name, phone: b.ownerId.phone } : null,
   staffCount: b.staffIds?.length || 0,
   activeMembers: nums.members.get(String(b._id)) || 0,
@@ -41,9 +49,10 @@ const businessRow = (b, nums) => ({
 export async function getStats(req, res, next) {
   try {
     const thirtyDaysAgo = mongoose.Types.ObjectId.createFromTime(Math.floor(Date.now() / 1000) - 30 * 86400);
-    const [byStatus, byType, owners, users, members, month, newBiz] = await Promise.all([
+    const [byStatus, byType, readOnlyCount, owners, users, members, month, newBiz] = await Promise.all([
       Business.aggregate([{ $group: { _id: { $ifNull: ['$status', 'active'] }, n: { $sum: 1 } } }]),
       Business.aggregate([{ $group: { _id: '$type', n: { $sum: 1 } } }]),
+      Business.countDocuments({ writeEnabled: false, status: { $ne: 'suspended' } }),
       Business.distinct('ownerId'),
       User.countDocuments(),
       Member.countDocuments({ status: 'active' }),
@@ -55,6 +64,7 @@ export async function getStats(req, res, next) {
       businesses: (status.active || 0) + (status.suspended || 0),
       active: status.active || 0,
       suspended: status.suspended || 0,
+      readOnly: readOnlyCount,
       byType: Object.fromEntries(byType.map((t) => [t._id, t.n])),
       owners: owners.length,
       users,
@@ -68,12 +78,14 @@ export async function getStats(req, res, next) {
   }
 }
 
-// ?q= name / owner name / owner phone, ?status=active|suspended, ?type=gym|...
+// ?q= name / owner name / owner phone, ?status=active|suspended, ?type=gym|..., ?write=enabled|disabled
 export async function listBusinesses(req, res, next) {
   try {
     const filter = {};
     if (req.query.status === 'suspended') filter.status = 'suspended';
     if (req.query.status === 'active') filter.status = { $ne: 'suspended' };
+    if (req.query.write === 'disabled') filter.writeEnabled = false;
+    if (req.query.write === 'enabled') filter.writeEnabled = { $ne: false };
     if (req.query.type) filter.type = req.query.type;
     let list = await Business.find(filter).populate('ownerId', 'name phone').sort({ _id: -1 });
     const q = String(req.query.q || '').trim().toLowerCase();
@@ -142,6 +154,54 @@ export async function resumeBusiness(req, res, next) {
   }
 }
 
+// Toggle write operations for a business (off = view-only mode when payment is pending)
+export async function setBusinessWriteAccess(req, res, next) {
+  try {
+    if (typeof req.body?.enabled !== 'boolean') return res.status(400).json({ error: 'enabled (boolean) is required' });
+    const enabled = req.body.enabled;
+    const reason = cleanReason(req.body?.reason) || 'Platform fee pending';
+    const b = await Business.findById(req.params.id);
+    if (!b) return res.status(404).json({ error: 'business not found' });
+    b.writeEnabled = enabled;
+    if (enabled) {
+      b.readOnlyAt = undefined;
+      b.readOnlyReason = undefined;
+    } else {
+      b.readOnlyAt = new Date();
+      b.readOnlyReason = reason;
+    }
+    await b.save();
+    await log(req, enabled ? 'enable_write' : 'disable_write', {
+      businessId: b._id,
+      userId: b.ownerId,
+      detail: enabled ? undefined : reason,
+    });
+    res.json({ ok: true, writeEnabled: enabled });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Switch paid add-ons on or off for one business: { productQr?: boolean, storeQr?: boolean }.
+// Turning one off hides its pages and app access at once; the data (products, links) is kept.
+export async function setBusinessAddons(req, res, next) {
+  try {
+    const changes = Object.entries(req.body || {}).filter(([k, v]) => k in ADDONS && typeof v === 'boolean');
+    if (!changes.length) return res.status(400).json({ error: `send at least one of ${Object.keys(ADDONS).join(', ')} as true/false` });
+    const b = await Business.findById(req.params.id);
+    if (!b) return res.status(404).json({ error: 'business not found' });
+    for (const [key, on] of changes) {
+      if (!!b.addons?.[key] === on) continue;
+      b.set(`addons.${key}`, on);
+      await log(req, on ? 'addon_on' : 'addon_off', { businessId: b._id, userId: b.ownerId, detail: ADDONS[key] });
+    }
+    await b.save();
+    res.json({ ok: true, addons: { productQr: !!b.addons?.productQr, storeQr: !!b.addons?.storeQr } });
+  } catch (err) {
+    next(err);
+  }
+}
+
 // a private note only admins see (e.g. "paid till Dec by bank transfer")
 export async function noteBusiness(req, res, next) {
   try {
@@ -164,6 +224,7 @@ export async function listOwners(req, res, next) {
         _id: '$ownerId',
         businesses: { $sum: 1 },
         suspended: { $sum: { $cond: [{ $eq: ['$status', 'suspended'] }, 1, 0] } },
+        readOnly: { $sum: { $cond: [{ $eq: ['$writeEnabled', false] }, 1, 0] } },
         names: { $push: '$name' },
       } }]),
     ]);
@@ -174,10 +235,34 @@ export async function listOwners(req, res, next) {
         const o = byOwner.get(String(u._id));
         return {
           _id: u._id, name: u.name, phone: u.phone, role: u.role || 'user', joinedAt: createdAt(u),
-          businesses: o?.businesses || 0, suspended: o?.suspended || 0, businessNames: o?.names || [],
+          businesses: o?.businesses || 0, suspended: o?.suspended || 0, readOnly: o?.readOnly || 0, businessNames: o?.names || [],
         };
       })
       .filter((u) => !q || [u.name, u.phone, ...u.businessNames].some((v) => String(v || '').toLowerCase().includes(q))));
+  } catch (err) {
+    next(err);
+  }
+}
+
+// The only way a business owner gets an account: the admin makes it with the first business,
+// and shares the phone + temporary password. { name, phone, businessName, type, addons? }
+export async function createOwnerAccount(req, res, next) {
+  try {
+    const b = req.body || {};
+    const name = String(b.name ?? '').trim().slice(0, 60);
+    const phone = cleanPhone(b.phone);
+    const businessName = String(b.businessName ?? '').trim().slice(0, 80);
+    if (!name) return res.status(400).json({ error: "enter the owner's name" });
+    if (String(b.phone ?? '').replace(/\D/g, '').length < 10 || phone.length !== 10) return res.status(400).json({ error: 'phone must be 10 digits' });
+    if (!businessName) return res.status(400).json({ error: 'enter the business name' });
+    if (!TYPES.includes(b.type)) return res.status(400).json({ error: 'pick a business type' });
+    if (await User.exists({ phone })) return res.status(409).json({ error: 'an account with this phone already exists — reset its password instead' });
+    const { user, tempPassword } = await createAccount({ name, phone });
+    const addons = Object.fromEntries(Object.keys(ADDONS).map((k) => [k, b.addons?.[k] === true]));
+    const business = await Business.create({ ownerId: user._id, name: businessName, type: b.type, attendanceEnabled: attendanceDefault(b.type), addons });
+    await log(req, 'create_account', { userId: user._id, businessId: business._id, detail: `${businessName} (${b.type})` });
+    for (const [k, on] of Object.entries(addons)) if (on) await log(req, 'addon_on', { businessId: business._id, userId: user._id, detail: ADDONS[k] });
+    res.status(201).json({ owner: { _id: user._id, name: user.name, phone: user.phone }, business: { _id: business._id, name: business.name, type: business.type }, tempPassword });
   } catch (err) {
     next(err);
   }
@@ -213,6 +298,28 @@ export async function resumeOwner(req, res, next) {
   }
 }
 
+export async function setOwnerWriteAccess(req, res, next) {
+  try {
+    if (typeof req.body?.enabled !== 'boolean') return res.status(400).json({ error: 'enabled (boolean) is required' });
+    const enabled = req.body.enabled;
+    const reason = cleanReason(req.body?.reason) || 'Platform fee pending';
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ error: 'owner not found' });
+    if (user.role === 'admin') return res.status(400).json({ error: "admins can't be restricted" });
+    const update = enabled
+      ? { writeEnabled: true, $unset: { readOnlyAt: 1, readOnlyReason: 1 } }
+      : { writeEnabled: false, readOnlyAt: new Date(), readOnlyReason: reason };
+    const r = await Business.updateMany({ ownerId: user._id }, update);
+    await log(req, enabled ? 'enable_owner_write' : 'disable_owner_write', {
+      userId: user._id,
+      detail: `${enabled ? 'Enabled' : reason} (${r.modifiedCount} business${r.modifiedCount === 1 ? '' : 'es'})`,
+    });
+    res.json({ ok: true, updated: r.modifiedCount, writeEnabled: enabled });
+  } catch (err) {
+    next(err);
+  }
+}
+
 // There's no self-service reset, so support does it: a one-time password shown to the admin once
 export async function resetPassword(req, res, next) {
   try {
@@ -221,6 +328,7 @@ export async function resetPassword(req, res, next) {
     if (user.role === 'admin') return res.status(400).json({ error: "admin passwords can't be reset here" });
     const temp = crypto.randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').slice(0, 8);
     user.passwordHash = await bcrypt.hash(temp, 10);
+    user.mustChangePassword = true; // they pick their own at the next sign-in
     await user.save();
     await log(req, 'reset_password', { userId: user._id });
     res.json({ tempPassword: temp });

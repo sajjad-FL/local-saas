@@ -7,6 +7,8 @@ import { authRoutes } from './routes/authRoutes.js';
 import { apiRoutes } from './routes/index.js';
 import { publicRoutes } from './routes/publicRoutes.js';
 import { adminRoutes } from './routes/adminRoutes.js';
+import { publicPages } from './addons/publicPages.js';
+import { uploadBodyLimit } from './addons/productRoutes.js';
 import { requireAuth, requireAdmin } from './middlewares/authMiddleware.js';
 import { errorHandler } from './middlewares/errorMiddleware.js';
 import { rollCycles, startCron } from './services/cronService.js';
@@ -38,6 +40,10 @@ const corsOptions = {
 };
 app.use(cors(corsOptions));
 app.options('/{*any}', cors(corsOptions));
+// Product QR add-on photo uploads are bigger than 5 MB once base64-encoded: parse that one
+// path first with a higher limit (the parser below then skips the already-read body).
+app.use('/api/businesses/:bizId/elqivo/uploads', express.json({ limit: uploadBodyLimit() }));
+app.use(publicPages); // add-on pages a scanned QR opens: /store/:slug, /v/:qrCode, /p/:slug
 app.use(express.json({ limit: '5mb' })); // biometric attendance imports can be ~1 MB a month
 
 // Routes

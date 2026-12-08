@@ -321,6 +321,23 @@ export default function SettingsScreen({ navigation }) {
           </TouchableOpacity>
         </View>
 
+        {/* Platform Admin shortcut (only shown to platform admins) */}
+        {me?.role === 'admin' && (
+          <TouchableOpacity
+            onPress={() => navigation.navigate('Admin')}
+            activeOpacity={0.8}
+            style={[ws.card, ws.pad, { backgroundColor: c.primarySoft, borderColor: c.primary, flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }]}>
+            <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="shield-checkmark" size={20} color="#FFFFFF" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 15, fontWeight: '700', color: c.text }}>Platform Admin Dashboard</Text>
+              <Text style={{ fontSize: 12, color: c.textMuted }}>Control all gyms, tuitions, messes, write access & owners</Text>
+            </View>
+            <Icon name="chevron-forward" size={18} color={c.primary} />
+          </TouchableOpacity>
+        )}
+
         {/* at a glance */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, marginBottom: 12 }} contentContainerStyle={{ gap: 8 }}>
           {[
@@ -854,7 +871,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   tabBtnActive: {
-    shadowColor: '#0F172A',
+    shadowColor: '#1C1917',
     shadowOpacity: 0.12,
     shadowRadius: 3,
     shadowOffset: { width: 0, height: 1 },
@@ -876,7 +893,7 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: '#5B3DF5',
+    backgroundColor: '#A8600A',
     alignItems: 'center',
     justifyContent: 'center',
   },

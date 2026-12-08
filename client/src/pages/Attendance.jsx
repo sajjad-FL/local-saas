@@ -153,7 +153,7 @@ function AttendanceOn({ biz }) {
     isTuition && { id: 'all', label: 'Everyone', dot: 'var(--primary)', count: members.length },
     { id: 'notin', label: isGym ? (isToday ? 'Not in yet' : 'Didn\'t come') : 'Not marked', dot: '#D97706', count: notIn.length },
     { id: 'in', label: isGym ? 'Checked in' : 'Present', dot: '#16A34A', count: present.length },
-    !isGym && { id: 'absent', label: 'Absent', dot: '#94A3B8', count: absent.length },
+    !isGym && { id: 'absent', label: 'Absent', dot: '#A8A29E', count: absent.length },
     { id: 'away', label: `Not coming ${awayDays}+ days`, dot: '#DC2626', count: away?.members.length ?? '–' },
   ].filter(Boolean);
   const cards = [
@@ -434,7 +434,7 @@ function AttendanceOn({ biz }) {
                       <span>
                         {m.status === 'present'
                           ? `${timeOf(m.at)} · ${m.method === 'staff' && m.markedBy ? `marked by ${m.markedBy}` : HOW[m.method] || 'marked'}`
-                          : info || 'No plan'}
+                          : <>{info || 'No plan'}{last.text ? <span className={`at-last-inline ${last.tone}`}> · {last.text}</span> : null}</>}
                       </span>
                     </span>
                     {m.status !== 'present' && <span className={`at-last ${last.tone}`}>{last.text}</span>}
