@@ -274,6 +274,7 @@ const STORE_FIELDS = [
   ['phone', 'Call number', '10-digit number'],
   ['youtube', 'YouTube', 'Channel link'],
   ['website', 'Website', 'yourshop.com'],
+  ['email', 'Email', 'shop@example.com', 'Shown on your store page'],
 ];
 
 function StoreQrCard({ isOwner }) {

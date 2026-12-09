@@ -9,11 +9,12 @@ const TEXT = { tagline: 80, address: 200 };
 const URLS = ['googleReviewUrl', 'mapsUrl', 'website', 'youtube'];
 const SOCIAL = { instagram: 'https://instagram.com/', facebook: 'https://facebook.com/' };
 const PHONES = ['phone', 'whatsapp'];
-export const STORE_FIELDS = [...Object.keys(TEXT), ...URLS, ...Object.keys(SOCIAL), ...PHONES];
+export const STORE_FIELDS = [...Object.keys(TEXT), ...URLS, ...Object.keys(SOCIAL), ...PHONES, 'email'];
 
 const LABEL = {
+  tagline: 'Tagline', address: 'Address',
   googleReviewUrl: 'Google review link', mapsUrl: 'Google Maps link', website: 'Website', youtube: 'YouTube link',
-  instagram: 'Instagram', facebook: 'Facebook', phone: 'Phone number', whatsapp: 'WhatsApp number',
+  email: 'Email', instagram: 'Instagram', facebook: 'Facebook', phone: 'Phone number', whatsapp: 'WhatsApp number',
 };
 
 function toUrl(field, value) {
@@ -31,6 +32,10 @@ function toUrl(field, value) {
 function clean(field, raw) {
   const value = String(raw ?? '').trim();
   if (!value) return '';
+  if (field === 'email') {
+    if (value.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value)) throw bad(400, "Email doesn't look like an email address");
+    return value.toLowerCase();
+  }
   if (TEXT[field]) return value.slice(0, TEXT[field]);
   if (URLS.includes(field)) return toUrl(field, value);
   if (SOCIAL[field]) {
@@ -49,7 +54,7 @@ function slugFor(name) {
   return `${base}-${crypto.randomBytes(3).toString('hex')}`;
 }
 
-async function ensureSlug(biz) {
+export async function ensureSlug(biz) {
   if (biz.storeSlug) return biz.storeSlug;
   for (let i = 0; i < 5; i += 1) {
     const slug = slugFor(biz.name);
@@ -62,11 +67,22 @@ async function ensureSlug(biz) {
   throw bad(500, 'could not create a store link — try again');
 }
 
-const view = (biz, req) => ({
+export const storeView = (biz, req) => ({
   storePage: Object.fromEntries(STORE_FIELDS.map((f) => [f, biz.storePage?.[f] || ''])),
   storeSlug: biz.storeSlug,
   publicUrl: `${publicBase(req)}/store/${biz.storeSlug}`,
 });
+const view = storeView;
+
+// Apply the sent fields (cleaned, '' clears) to biz.storePage; returns the labels that changed.
+// Shared by the owner's Settings and the platform admin, so both edit the same data.
+export function applyStorePage(biz, body = {}) {
+  const prev = biz.storePage?.toObject?.() || { ...(biz.storePage || {}) };
+  const next = { ...prev };
+  for (const f of STORE_FIELDS) if (body[f] !== undefined) next[f] = clean(f, body[f]);
+  biz.storePage = next;
+  return STORE_FIELDS.filter((f) => (prev[f] || '') !== (next[f] || '')).map((f) => LABEL[f] || f);
+}
 
 export const storeRoutes = Router({ mergeParams: true });
 storeRoutes.use(requireAddon('storeQr'));
@@ -78,10 +94,7 @@ storeRoutes.get('/', wrap(async (req, res) => {
 
 storeRoutes.put('/', wrap(async (req, res) => {
   if (!req.business.ownerId.equals(req.userId)) return res.status(403).json({ error: 'only the owner can change the store page' });
-  const body = req.body || {};
-  const next = { ...(req.business.storePage?.toObject?.() || {}) };
-  for (const f of STORE_FIELDS) if (body[f] !== undefined) next[f] = clean(f, body[f]);
-  req.business.storePage = next;
+  applyStorePage(req.business, req.body || {});
   await ensureSlug(req.business);
   await req.business.save();
   res.json(view(req.business, req));

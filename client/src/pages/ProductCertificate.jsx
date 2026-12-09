@@ -187,15 +187,6 @@ export default function ProductCertificate() {
                 </p>
               ) : null}
             </div>
-            <div className="cert-powered">
-              <span>Powered By Quivom IT SOLUTIONS INDIA PVT.</span>
-              <span>
-                Visit:{' '}
-                <a href="https://www.quivom.com" target="_blank" rel="noreferrer">
-                  www.quivom.com
-                </a>
-              </span>
-            </div>
           </div>
         </section>
 

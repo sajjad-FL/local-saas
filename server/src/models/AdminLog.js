@@ -12,7 +12,7 @@ const adminLogSchema = new Schema({
       'suspend_business', 'resume_business', 'note_business',
       'suspend_owner', 'resume_owner', 'reset_password',
       'disable_write', 'enable_write', 'disable_owner_write', 'enable_owner_write',
-      'addon_on', 'addon_off', 'create_account',
+      'addon_on', 'addon_off', 'create_account', 'edit_business', 'edit_owner', 'store_links',
     ],
     required: true,
   },

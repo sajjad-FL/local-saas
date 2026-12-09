@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { User, Business, Member, Payment, AdminLog } from '../models/index.js';
 import { ADDONS } from '../addons/common.js';
+import { applyStorePage, ensureSlug, storeView } from '../addons/storeRoutes.js';
 import { createAccount } from './authController.js';
 import { TYPES, attendanceDefault } from './businessController.js';
 import { cleanPhone } from '../services/staffService.js';
@@ -150,6 +151,105 @@ export async function resumeBusiness(req, res, next) {
     await log(req, 'resume_business', { businessId: b._id, userId: b.ownerId });
     res.json({ ok: true });
   } catch (err) {
+    next(err);
+  }
+}
+
+// Edit a business's basics and its owner's contact: { name?, type?, ownerName?, ownerPhone? }.
+// Only fields that are sent and differ are changed; each change is written to the admin log.
+// The owner's name and phone belong to their account, so a change shows on all their businesses.
+export async function editBusiness(req, res, next) {
+  try {
+    const body = req.body || {};
+    const b = await Business.findById(req.params.id);
+    if (!b) return res.status(404).json({ error: 'business not found' });
+    const owner = b.ownerId ? await User.findById(b.ownerId) : null;
+    const bizChanges = [];
+    const ownerChanges = [];
+
+    if (body.name !== undefined) {
+      const name = String(body.name ?? '').trim().slice(0, 80);
+      if (!name) return res.status(400).json({ error: 'enter the business name' });
+      if (name !== b.name) { bizChanges.push(`name: ${b.name} → ${name}`); b.name = name; }
+    }
+    if (body.type !== undefined && body.type !== b.type) {
+      if (!TYPES.includes(body.type)) return res.status(400).json({ error: 'pick a business type' });
+      // an owner's outlets are all one type (see createBusiness)
+      if (b.ownerId && await Business.exists({ ownerId: b.ownerId, _id: { $ne: b._id }, type: { $ne: body.type } })) {
+        return res.status(400).json({ error: "this owner's other businesses are a different type; all of an owner's businesses share one type" });
+      }
+      bizChanges.push(`type: ${b.type} → ${body.type}`);
+      b.type = body.type;
+    }
+    if ((body.ownerName !== undefined || body.ownerPhone !== undefined) && !owner) {
+      return res.status(400).json({ error: 'this business has no owner account to edit' });
+    }
+    if (body.ownerName !== undefined) {
+      const name = String(body.ownerName ?? '').trim().slice(0, 60);
+      if (!name) return res.status(400).json({ error: "enter the owner's name" });
+      if (name !== owner.name) { ownerChanges.push(`name: ${owner.name || '—'} → ${name}`); owner.name = name; }
+    }
+    if (body.ownerPhone !== undefined) {
+      const phone = cleanPhone(body.ownerPhone);
+      if (String(body.ownerPhone ?? '').replace(/\D/g, '').length < 10 || phone.length !== 10) return res.status(400).json({ error: 'phone must be 10 digits' });
+      if (phone !== owner.phone) {
+        if (owner.role === 'admin') return res.status(400).json({ error: "an admin account's phone can't be changed here" });
+        if (await User.exists({ phone, _id: { $ne: owner._id } })) return res.status(409).json({ error: 'another account already uses this phone' });
+        ownerChanges.push(`phone: ${owner.phone} → ${phone}`);
+        owner.phone = phone;
+      }
+    }
+
+    if (bizChanges.length) {
+      await b.save();
+      await log(req, 'edit_business', { businessId: b._id, userId: b.ownerId, detail: bizChanges.join('; ').slice(0, 300) });
+    }
+    if (ownerChanges.length) {
+      await owner.save();
+      await log(req, 'edit_owner', { businessId: b._id, userId: owner._id, detail: ownerChanges.join('; ').slice(0, 300) });
+    }
+    res.json({ ok: true, changed: bizChanges.length + ownerChanges.length });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Store QR page: the same links the owner edits in Settings (Business.storePage), plus the
+// public link the QR opens. publicIsLocal warns when that link only works on this computer/Wi-Fi.
+const storeAnswer = (b, req) => {
+  const v = storeView(b, req);
+  let host = '';
+  try { host = new URL(v.publicUrl).hostname; } catch { /* keep '' */ }
+  const local = /^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(host);
+  return { ...v, enabled: !!b.addons?.storeQr, publicIsLocal: local };
+};
+
+export async function getBusinessStore(req, res, next) {
+  try {
+    const b = await Business.findById(req.params.id);
+    if (!b) return res.status(404).json({ error: 'business not found' });
+    await ensureSlug(b);
+    res.json(storeAnswer(b, req));
+  } catch (err) {
+    next(err);
+  }
+}
+
+// { ...storePage fields, enable?: true }: saves the links and, with enable, switches the add-on on.
+export async function saveBusinessStore(req, res, next) {
+  try {
+    const b = await Business.findById(req.params.id);
+    if (!b) return res.status(404).json({ error: 'business not found' });
+    const changed = applyStorePage(b, req.body || {});
+    const turnOn = req.body?.enable === true && !b.addons?.storeQr;
+    if (turnOn) b.set('addons.storeQr', true);
+    await ensureSlug(b);
+    await b.save();
+    if (turnOn) await log(req, 'addon_on', { businessId: b._id, userId: b.ownerId, detail: ADDONS.storeQr });
+    if (changed.length) await log(req, 'store_links', { businessId: b._id, userId: b.ownerId, detail: changed.join(', ') });
+    res.json(storeAnswer(b, req));
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);
   }
 }

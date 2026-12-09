@@ -41,6 +41,7 @@ const businessSchema = new Schema({
     facebook: String,
     youtube: String,
     website: String,
+    email: String,
   },
   notifications: {
     renewalReminders: { type: Boolean, default: true },

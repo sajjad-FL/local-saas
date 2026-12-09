@@ -38,32 +38,190 @@ const page = (title, body) => `<!doctype html>
 
 const notFound = (res, what) => res.status(404).type('html').send(page('Not available', `<h1>Not available</h1><p class="muted">This ${what} link isn't active any more.</p>`));
 
-const BUTTONS = [
-  ['googleReviewUrl', 'Rate us on Google', 'Your review helps others find us', '★', '#F4B400', true],
-  ['whatsapp', 'WhatsApp us', 'Chat with the shop', 'W', '#25D366'],
-  ['phone', 'Call', null, '☎', '#3B6D11'],
-  ['mapsUrl', 'Directions', 'Open in Google Maps', '➤', '#4285F4'],
-  ['instagram', 'Instagram', 'Follow us', 'IG', '#C13584'],
-  ['facebook', 'Facebook', 'Like our page', 'f', '#1877F2'],
-  ['youtube', 'YouTube', 'Watch our videos', '▶', '#FF0000'],
-  ['website', 'Website', null, 'www', '#55423D'],
-];
-
-function hrefFor(key, value) {
-  if (key === 'whatsapp') return `https://wa.me/${value}`;
-  if (key === 'phone') return `tel:+${value}`;
-  return value;
-}
-
 const prettyPhone = (d) => (d.length === 12 && d.startsWith('91') ? `+91 ${d.slice(2, 7)} ${d.slice(7)}` : `+${d}`);
 
-// The contact/social buttons; used on the store page and under each product certificate.
-function linkButtons(store) {
-  return BUTTONS.filter(([key]) => store?.[key]).map(([key, label, sub, icon, color, primary]) => {
-    const subtitle = sub ?? (key === 'phone' ? prettyPhone(store[key]) : store[key].replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''));
-    return `<a class="btn${primary ? ' primary' : ''}" href="${e(hrefFor(key, store[key]))}" target="_blank" rel="noopener">
-      <span class="ic" style="background:${color}">${icon}</span><span>${e(label)}<small>${e(subtitle)}</small></span></a>`;
-  }).join('\n');
+
+// Store QR page, "bento" layout: light canvas, white rounded cards, one dark review card.
+// Only what the shop filled in is shown; nothing is made up (no rating, hours or badges
+// unless the data exists). Fonts load from Google Fonts with system fallbacks.
+const STORE_CSS = `
+  *{box-sizing:border-box}
+  :root{--canvas:#F6F7F9;--surface:#fff;--muted-bg:#EFF1F5;--ink:#0F172A;--muted:#475569;--border:#E2E8F0;--cobalt:#1D4ED8;--cobalt-soft:#EFF6FF;--rose-soft:#FFF1F2;--emerald-soft:#ECFDF5;--red-soft:#FEF2F2;
+    --display:"Space Grotesk",ui-sans-serif,system-ui,sans-serif;--body:"Plus Jakarta Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  html{-webkit-text-size-adjust:100%}
+  body{margin:0;background:var(--canvas);color:var(--ink);font-family:var(--body);-webkit-font-smoothing:antialiased;line-height:1.45}
+  a{color:inherit;text-decoration:none}
+  svg{display:block;flex:none}
+  .wrap{width:100%;max-width:448px;margin:0 auto;padding:24px 20px 96px;display:flex;flex-direction:column;gap:20px;min-height:100dvh}
+  .head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .id{display:flex;align-items:center;gap:12px;min-width:0}
+  .logo{width:48px;height:48px;border-radius:16px;background:var(--ink);color:#fff;display:grid;place-items:center;font-family:var(--display);font-weight:700;font-size:18px;letter-spacing:-.02em;flex:none;box-shadow:0 1px 2px rgba(15,23,42,.08)}
+  h1{margin:0;font-family:var(--display);font-size:20px;font-weight:700;letter-spacing:-.02em;line-height:1.15;overflow-wrap:anywhere}
+  .meta{margin-top:3px;font-family:var(--mono);font-size:12px;color:var(--muted)}
+  .round{width:40px;height:40px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--ink);display:grid;place-items:center;cursor:pointer;flex:none;padding:0;transition:transform .15s,background .15s}
+  .round:hover{background:var(--muted-bg)}.round:active,.tile:active,.bar:active,.cta:active{transform:scale(.97)}
+  .lede{margin:-6px 0 0;font-size:14px;color:var(--muted);line-height:1.45}
+  .hero{background:var(--ink);color:#fff;border-radius:24px;padding:20px;display:flex;flex-direction:column;gap:16px;box-shadow:0 1px 2px rgba(15,23,42,.1)}
+  .hero-top{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12px;color:rgba(255,255,255,.75)}
+  .hero-g{width:22px;height:22px;border-radius:999px;background:#fff;display:grid;place-items:center}
+  .hero h2{margin:0;font-family:var(--display);font-size:24px;font-weight:700;letter-spacing:-.02em;line-height:1.2}
+  .hero p{margin:-8px 0 0;font-size:13px;color:rgba(255,255,255,.7)}
+  .cta{display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:var(--ink);font-weight:600;font-size:14px;padding:13px 16px;border-radius:16px;transition:transform .15s,background .15s}
+  .cta:hover{background:var(--muted-bg)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .tile{background:var(--surface);border:1px solid rgba(226,232,240,.8);border-radius:24px;padding:16px;display:flex;flex-direction:column;justify-content:space-between;gap:16px;min-width:0;box-shadow:0 1px 2px rgba(15,23,42,.03);transition:transform .15s,border-color .15s}
+  .tile:hover{border-color:rgba(15,23,42,.25)}
+  .grid .tile:last-child:nth-child(odd){grid-column:1/-1;flex-direction:row;align-items:center;justify-content:flex-start}
+  .grid .tile:last-child:nth-child(odd) .tile-top{order:0;gap:0}.grid .tile:last-child:nth-child(odd) .ne{display:none}
+  .tile-top{display:flex;align-items:center;justify-content:space-between}
+  .badge{width:40px;height:40px;border-radius:16px;display:grid;place-items:center}
+  .ne{color:var(--muted)}
+  .tile b{display:block;font-family:var(--display);font-weight:600;font-size:16px}
+  .tile small{display:block;font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bar{background:var(--surface);border:1px solid rgba(226,232,240,.8);border-radius:16px;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;transition:transform .15s}
+  .bar-main{display:flex;align-items:center;gap:12px;min-width:0;flex:1}
+  .bar-ic{width:36px;height:36px;border-radius:12px;background:var(--cobalt-soft);color:var(--cobalt);display:grid;place-items:center;flex:none}
+  .bar b{display:block;font-family:var(--display);font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bar small{display:block;font-family:var(--mono);font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .bar span.txt{min-width:0}
+  .bar small.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .copy{width:36px;height:36px;border-radius:12px;border:0;background:transparent;color:var(--muted);display:grid;place-items:center;cursor:pointer;padding:0}
+  .copy:hover{background:var(--muted-bg);color:var(--ink)}
+  .foot-txt{font-size:14px;font-weight:500;line-height:1.35}
+  .dir{font-family:var(--display);font-size:12px;font-weight:600;color:var(--cobalt);flex:none}
+  .dir:hover{text-decoration:underline}
+  h3{margin:8px 0 -8px;font-family:var(--display);font-size:16px;font-weight:600}
+  .products{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .product{background:var(--surface);border:1px solid rgba(226,232,240,.8);border-radius:20px;overflow:hidden}
+  .product img{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:var(--muted-bg)}
+  .product span{display:block;padding:10px 12px;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .empty{background:var(--surface);border:1px dashed var(--border);border-radius:24px;padding:28px 20px;text-align:center;color:var(--muted);font-size:14px}
+  .thanks{margin-top:auto;text-align:center;font-family:var(--mono);font-size:11px;color:#94A3B8}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,16px);opacity:0;pointer-events:none;background:var(--ink);color:#fff;font-size:13px;font-weight:500;padding:10px 16px;border-radius:999px;box-shadow:0 8px 24px rgba(15,23,42,.25);transition:opacity .2s,transform .2s;white-space:nowrap}
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+`;
+
+const sv = (vb, inner, size = 20, attrs = '') => `<svg width="${size}" height="${size}" viewBox="${vb}" aria-hidden="true" ${attrs}>${inner}</svg>`;
+const ICON = {
+  google: (s = 18) => sv('0 0 48 48', '<path fill="#4285F4" d="M45.12 24.5c0-1.56-.14-3.06-.4-4.5H24v8.51h11.84c-.51 2.75-2.06 5.08-4.39 6.64v5.52h7.11c4.16-3.83 6.56-9.47 6.56-16.17z"/><path fill="#34A853" d="M24 46c5.94 0 10.92-1.97 14.56-5.33l-7.11-5.52c-1.97 1.32-4.49 2.1-7.45 2.1-5.73 0-10.58-3.87-12.31-9.07H4.34v5.7C7.96 41.07 15.4 46 24 46z"/><path fill="#FBBC05" d="M11.69 28.18C11.25 26.86 11 25.45 11 24s.25-2.86.69-4.18v-5.7H4.34C2.85 17.09 2 20.45 2 24c0 3.55.85 6.91 2.34 9.88l7.35-5.7z"/><path fill="#EA4335" d="M24 10.75c3.23 0 6.13 1.11 8.41 3.29l6.31-6.31C34.91 4.18 29.93 2 24 2 15.4 2 7.96 6.93 4.34 14.12l7.35 5.7c1.73-5.2 6.58-9.07 12.31-9.07z"/>', s),
+  instagram: () => sv('0 0 24 24', '<defs><linearGradient id="ig" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#F58529"/><stop offset=".5" stop-color="#DD2A7B"/><stop offset="1" stop-color="#8134AF"/></linearGradient></defs><rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill="none" stroke="url(#ig)" stroke-width="2"/><circle cx="12" cy="12" r="4.3" fill="none" stroke="url(#ig)" stroke-width="2"/><circle cx="17.6" cy="6.4" r="1.3" fill="url(#ig)"/>', 22),
+  facebook: () => sv('0 0 24 24', '<path fill="#1877F2" d="M9.101 23.691v-7.98H6.627v-3.667h2.474v-1.58c0-4.085 1.848-5.978 5.858-5.978.401 0 .955.042 1.468.103a8.68 8.68 0 0 1 1.141.195v3.325a8.623 8.623 0 0 0-.653-.036 26.805 26.805 0 0 0-.733-.009c-.707 0-1.259.096-1.675.309a1.686 1.686 0 0 0-.679.622c-.258.42-.374.995-.374 1.752v1.297h3.919l-.386 2.103-.287 1.564h-3.246v8.245C19.396 23.238 24 18.179 24 12.044c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.628 3.874 10.35 9.101 11.647Z"/>', 22),
+  whatsapp: () => sv('0 0 24 24', '<path fill="#25D366" d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z"/>', 22),
+  youtube: () => sv('0 0 24 24', '<path fill="#FF0000" d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>', 22),
+  globe: () => sv('0 0 24 24', '<g fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></g>', 22),
+  arrow: () => sv('0 0 24 24', '<path d="M7 17 17 7M8 7h9v9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>', 18),
+  share: () => sv('0 0 24 24', '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></g>', 18),
+  phone: () => sv('0 0 24 24', '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>', 18),
+  copy: () => sv('0 0 24 24', '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></g>', 18),
+  mail: () => sv('0 0 24 24', '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></g>', 18),
+  pin: () => sv('0 0 24 24', '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></g>', 18),
+};
+
+const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+const pathTail = (url) => { try { return decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).pop() || ''); } catch { return ''; } };
+const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
+
+// Tiles for every link the shop has, in a fixed order; each shows the handle / page / number
+function storeTiles(s, name) {
+  const tiles = [];
+  if (s.instagram) tiles.push(['Instagram', s.instagram, ICON.instagram(), 'var(--rose-soft)', pathTail(s.instagram) ? `@${pathTail(s.instagram)}` : 'Follow us']);
+  if (s.facebook) tiles.push(['Facebook', s.facebook, ICON.facebook(), 'var(--cobalt-soft)', pathTail(s.facebook) || name]);
+  if (s.whatsapp) tiles.push(['WhatsApp', `https://wa.me/${s.whatsapp}`, ICON.whatsapp(), 'var(--emerald-soft)', prettyPhone(s.whatsapp)]);
+  if (s.youtube) tiles.push(['YouTube', s.youtube, ICON.youtube(), 'var(--red-soft)', pathTail(s.youtube) || 'Watch us']);
+  if (s.website) tiles.push(['Website', s.website, ICON.globe(), 'var(--muted-bg)', hostOf(s.website)]);
+  return tiles.map(([label, href, icon, bg, sub]) => `
+      <a class="tile" href="${e(href)}" target="_blank" rel="noopener" aria-label="${e(label)}: ${e(sub)}">
+        <span class="tile-top"><span class="badge" style="background:${bg}">${icon}</span><span class="ne">${ICON.arrow()}</span></span>
+        <span><b>${e(label)}</b><small>${e(sub)}</small></span>
+      </a>`).join('');
+}
+
+export function storePageHtml(biz, products) {
+  const s = biz.storePage || {};
+  const name = biz.name;
+  const tiles = storeTiles(s, name);
+  const anything = s.googleReviewUrl || tiles || s.phone || s.email || s.address || s.mapsUrl;
+  const review = s.googleReviewUrl ? `
+    <section class="hero" aria-label="Google Reviews">
+      <span class="hero-top"><span class="hero-g">${ICON.google(14)}</span>Google Reviews</span>
+      <h2>Enjoyed your visit?</h2>
+      <p>A quick review helps others find ${e(name)}.</p>
+      <a class="cta" href="${e(s.googleReviewUrl)}" target="_blank" rel="noopener">${ICON.google()}<span>Leave a Google Review</span></a>
+    </section>` : '';
+  const call = s.phone ? `
+    <div class="bar">
+      <a class="bar-main" href="tel:+${e(s.phone)}" aria-label="Call ${e(name)}">
+        <span class="bar-ic">${ICON.phone()}</span>
+        <span class="txt"><b>Call ${e(name)}</b><small>${e(prettyPhone(s.phone))}</small></span>
+      </a>
+      <button type="button" class="copy" data-copy="+${e(s.phone)}" data-toast="Phone number copied" aria-label="Copy phone number">${ICON.copy()}</button>
+    </div>` : '';
+  const mail = s.email ? `
+    <div class="bar">
+      <a class="bar-main" href="mailto:${e(s.email)}" aria-label="Email ${e(name)}">
+        <span class="bar-ic">${ICON.mail()}</span>
+        <span class="txt"><b>Email ${e(name)}</b><small class="ell">${e(s.email)}</small></span>
+      </a>
+      <button type="button" class="copy" data-copy="${e(s.email)}" data-toast="Email copied" aria-label="Copy email address">${ICON.copy()}</button>
+    </div>` : '';
+  const foot = (s.address || s.mapsUrl) ? `
+    <footer class="bar">
+      <span class="bar-main">
+        <span class="bar-ic">${ICON.pin()}</span>
+        <span class="txt"><span class="foot-txt">${e(s.address || 'Find us on Google Maps')}</span></span>
+      </span>
+      ${s.mapsUrl ? `<a class="dir" href="${e(s.mapsUrl)}" target="_blank" rel="noopener">Directions</a>` : ''}
+    </footer>` : '';
+  const productGrid = products.length ? `<h3>Our collection</h3><div class="products">${products.map((p) => `
+      <a class="product" href="/v/${encodeURIComponent(p.qrCode)}">
+        ${p.imageUrls?.[0] ? `<img src="${e(p.imageUrls[0])}" alt="${e(p.name)}" loading="lazy" />` : ''}
+        <span>${e(p.name)}</span></a>`).join('')}</div>` : '';
+
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${e(name)}</title><meta name="theme-color" content="#F6F7F9" />
+${s.tagline ? `<meta name="description" content="${e(s.tagline)}" />` : ''}
+<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+<style>${STORE_CSS}</style></head>
+<body><main class="wrap">
+  <header class="head">
+    <div class="id">
+      <span class="logo" aria-hidden="true">${e(initials(name))}</span>
+      <div style="min-width:0"><h1>${e(name)}</h1></div>
+    </div>
+    <button type="button" class="round" id="share" aria-label="Share this shop page">${ICON.share()}</button>
+  </header>
+  ${s.tagline ? `<p class="lede">${e(s.tagline)}</p>` : ''}
+  ${review}
+  ${tiles ? `<section class="grid" aria-label="Social media and shop links">${tiles}</section>` : ''}
+  ${call}
+  ${mail}
+  ${foot}
+  ${anything ? '' : '<div class="empty">Links coming soon.</div>'}
+  ${productGrid}
+  <p class="thanks">Thanks for visiting ${e(name)}</p>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+(function () {
+  var toast = document.getElementById('toast'), t;
+  function say(msg) { toast.textContent = msg; toast.classList.add('on'); clearTimeout(t); t = setTimeout(function () { toast.classList.remove('on'); }, 2000); }
+  function copy(text, msg) {
+    var done = function () { say(msg); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+    function fallback() { var a = document.createElement('textarea'); a.value = text; a.style.position = 'fixed'; a.style.opacity = '0'; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); done(); } catch (e) { say(text); } a.remove(); }
+  }
+  document.getElementById('share').addEventListener('click', function () {
+    var url = location.href.split('#')[0];
+    if (navigator.share) navigator.share({ title: document.title, url: url }).catch(function () {});
+    else copy(url, 'Shop link copied');
+  });
+  document.querySelectorAll('[data-copy]').forEach(function (b) { b.addEventListener('click', function () { copy(b.getAttribute('data-copy'), b.getAttribute('data-toast')); }); });
+})();
+</script>
+</body></html>`;
 }
 
 export const publicPages = Router();
@@ -71,22 +229,10 @@ export const publicPages = Router();
 publicPages.get('/store/:slug', wrap(async (req, res) => {
   const biz = await Business.findOne({ storeSlug: String(req.params.slug) });
   if (!live(biz, 'storeQr')) return notFound(res, 'store');
-  const s = biz.storePage || {};
   const products = live(biz, 'productQr')
     ? await ElqivoProduct.find({ businessId: biz._id }).sort({ createdAt: -1 }).limit(12)
     : [];
-  const productGrid = products.length ? `<h2>Our collection</h2><div class="grid">${products.map((p) => `
-    <a class="card" href="/v/${encodeURIComponent(p.qrCode)}">
-      ${p.imageUrls?.[0] ? `<img src="${e(p.imageUrls[0])}" alt="${e(p.name)}" loading="lazy" />` : ''}
-      <span>${e(p.name)}</span></a>`).join('')}</div>` : '';
-  const buttons = linkButtons(s);
-  res.type('html').send(page(biz.name, `
-    <h1>${e(biz.name)}</h1>
-    ${s.tagline ? `<p class="muted">${e(s.tagline)}</p>` : ''}
-    ${s.address ? `<p class="muted">${e(s.address)}</p>` : ''}
-    ${buttons ? `<div class="links">${buttons}</div>` : '<p class="muted">Links coming soon.</p>'}
-    ${productGrid}
-    <footer>Thanks for visiting ${e(biz.name)}</footer>`));
+  res.type('html').send(storePageHtml(biz, products));
 }));
 
 // Certificate page matching the Rahul Textile mobile verification mock
@@ -115,7 +261,6 @@ const CERT_CSS = `
   .contact a{color:#1d4ed8;text-decoration:none}
   .phone{display:inline-flex;align-items:center;gap:6px}
   .wa{width:16px;height:16px;border-radius:9999px;background:#16a34a;color:#fff;display:inline-grid;place-items:center;font-size:9px}
-  .powered{width:100%;margin-top:4px;padding-top:10px;border-top:1px solid #e5e7eb;display:flex;flex-direction:column;align-items:center;gap:4px}
   .details{display:flex;flex-direction:column;gap:12px}
   .details-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:8px;border-bottom:1px solid #DCC1B9}
   .details-head h2{margin:0;font-family:"Cormorant Garamond",Georgia,serif;font-size:22px;line-height:28px}
@@ -204,10 +349,6 @@ async function productPage(res, product) {
         ${phone ? `<a class="phone" href="${e(phoneHref)}"><span class="wa" aria-hidden="true">☎</span><span>${e(phone)}</span></a>` : ''}
         ${site ? `<span>Visit: <a href="${e(s.website)}" target="_blank" rel="noopener">${e(site)}</a></span>` : ''}
         ${!phone && !site ? `<span>Visit: <a href="https://www.silkmarkindia.com" target="_blank" rel="noopener">www.silkmarkindia.com</a></span>` : ''}
-        <div class="powered">
-          <span>Powered By Quivom IT SOLUTIONS INDIA PVT.</span>
-          <span>Visit: <a href="https://www.quivom.com" target="_blank" rel="noopener">www.quivom.com</a></span>
-        </div>
       </div>
     </section>
     <section class="details" aria-label="Verified product details">
