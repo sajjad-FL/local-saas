@@ -291,7 +291,6 @@ async function productPage(res, product) {
   const biz = product && await Business.findById(product.businessId);
   if (!live(biz, 'productQr')) return notFound(res, 'certificate');
   const s = biz.storePage || {};
-  const material = product.clothType === 'Silk' ? 'pure silk ' : '';
   const images = (product.imageUrls || []).filter(Boolean);
   const clothBadge = product.clothType === 'Silk' ? 'Pure Silk' : (product.categoryLabel || product.clothType || 'Textile');
   const clothType = product.categoryLabel || product.clothType || '—';
@@ -340,7 +339,7 @@ async function productPage(res, product) {
     <section class="card" aria-label="Authenticity verification">
       <div class="emblem-wrap"><img class="emblem" src="${e(emblem)}" alt="SILK MARK INDIA — Your Assurance of Pure Silk" /></div>
       <div class="congrats">
-        <p>Congratulations! You have purchased an Authentic ${material}product</p>
+        <p>Congratulations! You have purchased an authentic pure silk product</p>
         <span class="from-label">From</span>
         <span class="seller">${e(biz.name.toUpperCase())}</span>
       </div>

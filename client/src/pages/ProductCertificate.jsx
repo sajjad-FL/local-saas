@@ -111,7 +111,6 @@ export default function ProductCertificate() {
   }
 
   const images = Array.isArray(data.imageUrls) ? data.imageUrls.filter(Boolean) : [];
-  const material = data.silk ? 'pure silk ' : '';
   const phone = prettyPhone(data.phone);
   const wa = prettyPhone(data.whatsapp);
   const contactNumber = wa || phone;
@@ -151,7 +150,7 @@ export default function ProductCertificate() {
           </div>
 
           <div className="cert-congrats">
-            <p>Congratulations! You have purchased an Authentic {material}product</p>
+            <p>Congratulations! You have purchased an authentic pure silk product</p>
             <span className="cert-from-label">From</span>
             <span className="cert-seller">{(data.businessName || '').toUpperCase()}</span>
           </div>
