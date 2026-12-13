@@ -3,9 +3,13 @@ import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { User, Business, Member, Payment, AdminLog } from '../models/index.js';
 import { ADDONS } from '../addons/common.js';
+import { applyStorePage, ensureSlug, storeView } from '../addons/storeRoutes.js';
 import { createAccount } from './authController.js';
 import { TYPES, attendanceDefault } from './businessController.js';
 import { cleanPhone } from '../services/staffService.js';
+
+// every add-on as true/false, for the admin pages
+const addonFlags = (b) => Object.fromEntries(Object.keys(ADDONS).map((k) => [k, !!b.addons?.[k]]));
 
 // Platform admin: sees every business and owner, pauses and resumes service, resets passwords.
 // Every change is written to AdminLog.
@@ -37,8 +41,8 @@ const businessRow = (b, nums) => ({
   writeEnabled: b.writeEnabled !== false,
   readOnlyAt: b.readOnlyAt || null,
   readOnlyReason: b.readOnlyReason || null,
-  addons: { productQr: !!b.addons?.productQr, storeQr: !!b.addons?.storeQr },
-  owner: b.ownerId ? { _id: b.ownerId._id, name: b.ownerId.name, phone: b.ownerId.phone } : null,
+  addons: addonFlags(b),
+  owner: b.ownerId ? { _id: b.ownerId._id, name: b.ownerId.name, phone: b.ownerId.phone, role: b.ownerId.role } : null,
   staffCount: b.staffIds?.length || 0,
   activeMembers: nums.members.get(String(b._id)) || 0,
   receivedThisMonth: nums.month.get(String(b._id)) || 0,
@@ -99,7 +103,7 @@ export async function listBusinesses(req, res, next) {
 
 export async function getBusinessDetail(req, res, next) {
   try {
-    const b = await Business.findById(req.params.id).populate('ownerId', 'name phone').populate('staffIds', 'name phone');
+    const b = await Business.findById(req.params.id).populate('ownerId', 'name phone role').populate('staffIds', 'name phone');
     if (!b) return res.status(404).json({ error: 'business not found' });
     const [nums, members, paid, logs] = await Promise.all([
       businessNumbers([b._id]),
@@ -154,6 +158,105 @@ export async function resumeBusiness(req, res, next) {
   }
 }
 
+// Edit a business's basics and its owner's contact: { name?, type?, ownerName?, ownerPhone? }.
+// Only fields that are sent and differ are changed; each change is written to the admin log.
+// The owner's name and phone belong to their account, so a change shows on all their businesses.
+export async function editBusiness(req, res, next) {
+  try {
+    const body = req.body || {};
+    const b = await Business.findById(req.params.id);
+    if (!b) return res.status(404).json({ error: 'business not found' });
+    const owner = b.ownerId ? await User.findById(b.ownerId) : null;
+    const bizChanges = [];
+    const ownerChanges = [];
+
+    if (body.name !== undefined) {
+      const name = String(body.name ?? '').trim().slice(0, 80);
+      if (!name) return res.status(400).json({ error: 'enter the business name' });
+      if (name !== b.name) { bizChanges.push(`name: ${b.name} → ${name}`); b.name = name; }
+    }
+    if (body.type !== undefined && body.type !== b.type) {
+      if (!TYPES.includes(body.type)) return res.status(400).json({ error: 'pick a business type' });
+      // an owner's outlets are all one type (see createBusiness)
+      if (b.ownerId && await Business.exists({ ownerId: b.ownerId, _id: { $ne: b._id }, type: { $ne: body.type } })) {
+        return res.status(400).json({ error: "this owner's other businesses are a different type; all of an owner's businesses share one type" });
+      }
+      bizChanges.push(`type: ${b.type} → ${body.type}`);
+      b.type = body.type;
+    }
+    if ((body.ownerName !== undefined || body.ownerPhone !== undefined) && !owner) {
+      return res.status(400).json({ error: 'this business has no owner account to edit' });
+    }
+    if (body.ownerName !== undefined) {
+      const name = String(body.ownerName ?? '').trim().slice(0, 60);
+      if (!name) return res.status(400).json({ error: "enter the owner's name" });
+      if (name !== owner.name) { ownerChanges.push(`name: ${owner.name || '—'} → ${name}`); owner.name = name; }
+    }
+    if (body.ownerPhone !== undefined) {
+      const phone = cleanPhone(body.ownerPhone);
+      if (String(body.ownerPhone ?? '').replace(/\D/g, '').length < 10 || phone.length !== 10) return res.status(400).json({ error: 'phone must be 10 digits' });
+      if (phone !== owner.phone) {
+        if (owner.role === 'admin') return res.status(400).json({ error: "an admin account's phone can't be changed here" });
+        if (await User.exists({ phone, _id: { $ne: owner._id } })) return res.status(409).json({ error: 'another account already uses this phone' });
+        ownerChanges.push(`phone: ${owner.phone} → ${phone}`);
+        owner.phone = phone;
+      }
+    }
+
+    if (bizChanges.length) {
+      await b.save();
+      await log(req, 'edit_business', { businessId: b._id, userId: b.ownerId, detail: bizChanges.join('; ').slice(0, 300) });
+    }
+    if (ownerChanges.length) {
+      await owner.save();
+      await log(req, 'edit_owner', { businessId: b._id, userId: owner._id, detail: ownerChanges.join('; ').slice(0, 300) });
+    }
+    res.json({ ok: true, changed: bizChanges.length + ownerChanges.length });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Store QR page: the same links the owner edits in Settings (Business.storePage), plus the
+// public link the QR opens. publicIsLocal warns when that link only works on this computer/Wi-Fi.
+const storeAnswer = (b, req) => {
+  const v = storeView(b, req);
+  let host = '';
+  try { host = new URL(v.publicUrl).hostname; } catch { /* keep '' */ }
+  const local = /^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(host);
+  return { ...v, enabled: !!b.addons?.storeQr, publicIsLocal: local };
+};
+
+export async function getBusinessStore(req, res, next) {
+  try {
+    const b = await Business.findById(req.params.id);
+    if (!b) return res.status(404).json({ error: 'business not found' });
+    await ensureSlug(b);
+    res.json(storeAnswer(b, req));
+  } catch (err) {
+    next(err);
+  }
+}
+
+// { ...storePage fields, enable?: true }: saves the links and, with enable, switches the add-on on.
+export async function saveBusinessStore(req, res, next) {
+  try {
+    const b = await Business.findById(req.params.id);
+    if (!b) return res.status(404).json({ error: 'business not found' });
+    const changed = applyStorePage(b, req.body || {});
+    const turnOn = req.body?.enable === true && !b.addons?.storeQr;
+    if (turnOn) b.set('addons.storeQr', true);
+    await ensureSlug(b);
+    await b.save();
+    if (turnOn) await log(req, 'addon_on', { businessId: b._id, userId: b.ownerId, detail: ADDONS.storeQr });
+    if (changed.length) await log(req, 'store_links', { businessId: b._id, userId: b.ownerId, detail: changed.join(', ') });
+    res.json(storeAnswer(b, req));
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
+}
+
 // Toggle write operations for a business (off = view-only mode when payment is pending)
 export async function setBusinessWriteAccess(req, res, next) {
   try {
@@ -182,7 +285,7 @@ export async function setBusinessWriteAccess(req, res, next) {
   }
 }
 
-// Switch paid add-ons on or off for one business: { productQr?: boolean, storeQr?: boolean }.
+// Switch paid add-ons on or off for one business: { productQr?, storeQr?, shopInventory?: boolean }.
 // Turning one off hides its pages and app access at once; the data (products, links) is kept.
 export async function setBusinessAddons(req, res, next) {
   try {
@@ -196,7 +299,7 @@ export async function setBusinessAddons(req, res, next) {
       await log(req, on ? 'addon_on' : 'addon_off', { businessId: b._id, userId: b.ownerId, detail: ADDONS[key] });
     }
     await b.save();
-    res.json({ ok: true, addons: { productQr: !!b.addons?.productQr, storeQr: !!b.addons?.storeQr } });
+    res.json({ ok: true, addons: addonFlags(b) });
   } catch (err) {
     next(err);
   }
@@ -326,12 +429,19 @@ export async function resetPassword(req, res, next) {
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ error: 'account not found' });
     if (user.role === 'admin') return res.status(400).json({ error: "admin passwords can't be reset here" });
-    const temp = crypto.randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').slice(0, 8);
-    user.passwordHash = await bcrypt.hash(temp, 10);
-    user.mustChangePassword = true; // they pick their own at the next sign-in
+    // The admin may type the new password; otherwise a temporary one is made up.
+    const typed = req.body?.password;
+    if (typed !== undefined && (typeof typed !== 'string' || typed.length < 6 || typed.length > 100)) {
+      return res.status(400).json({ error: 'password must be 6 to 100 characters' });
+    }
+    const password = typed ?? crypto.randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').slice(0, 8);
+    // A made-up password is always temporary; a typed one is unless the admin says otherwise.
+    const mustChange = typed === undefined || req.body?.mustChange !== false;
+    user.passwordHash = await bcrypt.hash(password, 10);
+    user.mustChangePassword = mustChange; // true: they pick their own at the next sign-in
     await user.save();
-    await log(req, 'reset_password', { userId: user._id });
-    res.json({ tempPassword: temp });
+    await log(req, 'reset_password', { userId: user._id, detail: typed === undefined ? 'temporary password' : `set by admin${mustChange ? ', change at next login' : ''}` });
+    res.json({ tempPassword: password, mustChangePassword: mustChange });
   } catch (err) {
     next(err);
   }

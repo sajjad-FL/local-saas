@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import {
-  getStats, listBusinesses, getBusinessDetail, suspendBusiness, resumeBusiness, noteBusiness, setBusinessAddons,
+  getStats, listBusinesses, getBusinessDetail, editBusiness, getBusinessStore, saveBusinessStore, suspendBusiness, resumeBusiness, noteBusiness, setBusinessAddons,
   setBusinessWriteAccess, listOwners, createOwnerAccount, suspendOwner, resumeOwner, setOwnerWriteAccess, resetPassword, getLog,
 } from '../controllers/adminController.js';
 
@@ -10,6 +10,9 @@ export const adminRoutes = Router();
 adminRoutes.get('/stats', getStats);
 adminRoutes.get('/businesses', listBusinesses);
 adminRoutes.get('/businesses/:id', getBusinessDetail);
+adminRoutes.patch('/businesses/:id', editBusiness);
+adminRoutes.get('/businesses/:id/store', getBusinessStore);
+adminRoutes.put('/businesses/:id/store', saveBusinessStore);
 adminRoutes.post('/businesses/:id/suspend', suspendBusiness);
 adminRoutes.post('/businesses/:id/resume', resumeBusiness);
 adminRoutes.post('/businesses/:id/write', setBusinessWriteAccess);

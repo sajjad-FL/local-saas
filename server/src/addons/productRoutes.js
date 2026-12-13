@@ -4,7 +4,7 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { AVAILABILITY, CLOTH_TYPES, ElqivoProduct } from './models.js';
-import { createPresignedUpload, deleteStoredPhotos, maxUploadBytes, uploadObject } from './r2.js';
+import { createPresignedUpload, deleteStoredPhotos, finalizeStoredPhoto, locateOwnPhoto, maxUploadBytes, uploadObject } from './r2.js';
 import { bad, productSite, requireAddon, wrap } from './common.js';
 import { sendLabelPdf } from './labelPdf.js';
 
@@ -80,11 +80,24 @@ export const productRoutes = Router({ mergeParams: true });
 productRoutes.use(requireAddon('productQr'));
 
 const bizId = (req) => req.business._id;
+const PROJECT = 'elqivo'; // this add-on's R2 bucket (see r2.js)
+const photoOwner = (req) => ({ project: PROJECT, businessId: String(bizId(req)) });
+
+// Photos this shop uploaded that aren't on the product yet go through the size check
+// (and get compressed when over 1 MB); outside links are kept as they are.
+async function finalizeNewPhotos(req, urls, existing = []) {
+  const out = [];
+  for (const url of urls) {
+    const fresh = !existing.includes(url) && locateOwnPhoto(url, photoOwner(req));
+    out.push(fresh ? await finalizeStoredPhoto(url, photoOwner(req)) : url);
+  }
+  return out;
+}
 
 productRoutes.post('/uploads/presign', wrap(async (req, res) => {
   const contentType = str(req.body?.contentType, 50);
   if (!contentType) return res.status(400).json({ error: 'contentType required' });
-  res.json(await createPresignedUpload({ businessId: String(bizId(req)), contentType }));
+  res.json(await createPresignedUpload({ ...photoOwner(req), contentType }));
 }));
 
 // RN FormData over LAN is flaky, so the app sends { contentType, data: base64 }.
@@ -93,7 +106,7 @@ productRoutes.post('/uploads', wrap(async (req, res) => {
   const data = req.body?.data;
   if (!contentType || typeof data !== 'string' || !data) return res.status(400).json({ error: 'contentType and data required' });
   const raw = data.includes(',') ? data.slice(data.indexOf(',') + 1) : data;
-  res.json(await uploadObject({ businessId: String(bizId(req)), contentType, body: Buffer.from(raw, 'base64') }));
+  res.json(await uploadObject({ ...photoOwner(req), contentType, body: Buffer.from(raw, 'base64') }));
 }));
 
 const findMine = (req) => (mongoose.isValidObjectId(req.params.id)
@@ -138,6 +151,7 @@ productRoutes.get('/products/:id', wrap(async (req, res) => {
 
 productRoutes.post('/products', wrap(async (req, res) => {
   const data = parseProduct(req.body || {}, false);
+  data.imageUrls = await finalizeNewPhotos(req, data.imageUrls);
   const clothType = data.clothType || 'Cotton';
   const product = await ElqivoProduct.create({
     businessId: bizId(req),
@@ -181,10 +195,11 @@ productRoutes.patch('/products/:id', wrap(async (req, res) => {
   const product = await findMine(req);
   if (!product) return res.status(404).json({ error: 'Product not found' });
   if (data.clothType && data.categoryLabel === undefined) data.categoryLabel = data.clothType;
+  if (data.imageUrls) data.imageUrls = await finalizeNewPhotos(req, data.imageUrls, product.imageUrls);
   const dropped = data.imageUrls ? product.imageUrls.filter((url) => !data.imageUrls.includes(url)) : [];
   Object.assign(product, data);
   await product.save();
-  await deleteStoredPhotos(dropped);
+  await deleteStoredPhotos(dropped, photoOwner(req));
   res.json({ product: serializeProduct(product, req) });
 }));
 
@@ -192,6 +207,6 @@ productRoutes.delete('/products/:id', wrap(async (req, res) => {
   const product = await findMine(req);
   if (!product) return res.status(404).json({ error: 'Product not found' });
   await product.deleteOne();
-  await deleteStoredPhotos(product.imageUrls);
+  await deleteStoredPhotos(product.imageUrls, photoOwner(req));
   res.json({ ok: true });
 }));

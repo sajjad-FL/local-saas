@@ -23,6 +23,7 @@ import { getCatalogue, createCatalogueItem, updateCatalogueItem, deleteCatalogue
 import { getEnquiries, createEnquiry, updateEnquiry, deleteEnquiry } from '../controllers/enquiryController.js';
 import { productRoutes } from '../addons/productRoutes.js';
 import { storeRoutes } from '../addons/storeRoutes.js';
+import { inventoryRoutes } from '../addons/inventoryRoutes.js';
 import { exportPaymentsCsv, exportBalancesCsv, exportDuesCsv, exportExpensesCsv, exportBackupJson } from '../controllers/exportController.js';
 
 export const businessRoutes = Router();
@@ -108,5 +109,6 @@ businessRoutes.get('/:bizId/export/backup.json', exportBackupJson);
 // Add-ons (switched on per business by the platform admin)
 businessRoutes.use('/:bizId/elqivo', productRoutes); // Product QR: the ELQIVO app
 businessRoutes.use('/:bizId/store', storeRoutes);    // Store QR: public page with review/social links
+businessRoutes.use('/:bizId/inventory', inventoryRoutes); // Shop inventory: the QEVION app
 
 export default businessRoutes;
