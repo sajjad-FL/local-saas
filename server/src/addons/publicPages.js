@@ -42,14 +42,14 @@ const prettyPhone = (d) => (d.length === 12 && d.startsWith('91') ? `+91 ${d.sli
 // Digits with the country code, as wa.me and tel: want them (a bare 10-digit number is Indian).
 const intlDigits = (raw) => { const d = String(raw || '').replace(/\D/g, ''); return d.length === 10 ? `91${d}` : d; };
 
-// The number a certificate shows: the shop's WhatsApp, else its phone, else the owner's login number.
+// The number a certificate shows: the owner's login number, so it follows them when the admin
+// changes it. Only a business with no owner falls back to the Store QR WhatsApp / phone.
 async function certificateContact(biz) {
   const s = biz.storePage || {};
-  let fallback = '';
-  if (!s.whatsapp && !s.phone && biz.ownerId) fallback = (await User.findById(biz.ownerId).select('phone').lean())?.phone || '';
+  const login = biz.ownerId ? (await User.findById(biz.ownerId).select('phone').lean())?.phone || '' : '';
   return {
-    whatsapp: intlDigits(s.whatsapp || s.phone || fallback),
-    phone: intlDigits(s.phone || s.whatsapp || fallback),
+    whatsapp: intlDigits(login || s.whatsapp || s.phone),
+    phone: intlDigits(login || s.phone || s.whatsapp),
   };
 }
 
