@@ -4,7 +4,7 @@
 //   /p/:slug       Product QR add-on: same page by product slug (older links)
 // A page only shows while its add-on is on and the business isn't paused.
 import { Router } from 'express';
-import { Business } from '../models/index.js';
+import { Business, User } from '../models/index.js';
 import { ElqivoProduct } from './models.js';
 import { escapeHtml as e, productSite, wrap } from './common.js';
 
@@ -39,6 +39,19 @@ const page = (title, body) => `<!doctype html>
 const notFound = (res, what) => res.status(404).type('html').send(page('Not available', `<h1>Not available</h1><p class="muted">This ${what} link isn't active any more.</p>`));
 
 const prettyPhone = (d) => (d.length === 12 && d.startsWith('91') ? `+91 ${d.slice(2, 7)} ${d.slice(7)}` : `+${d}`);
+// Digits with the country code, as wa.me and tel: want them (a bare 10-digit number is Indian).
+const intlDigits = (raw) => { const d = String(raw || '').replace(/\D/g, ''); return d.length === 10 ? `91${d}` : d; };
+
+// The number a certificate shows: the shop's WhatsApp, else its phone, else the owner's login number.
+async function certificateContact(biz) {
+  const s = biz.storePage || {};
+  let fallback = '';
+  if (!s.whatsapp && !s.phone && biz.ownerId) fallback = (await User.findById(biz.ownerId).select('phone').lean())?.phone || '';
+  return {
+    whatsapp: intlDigits(s.whatsapp || s.phone || fallback),
+    phone: intlDigits(s.phone || s.whatsapp || fallback),
+  };
+}
 
 
 // Store QR page, "bento" layout: light canvas, white rounded cards, one dark review card.
@@ -261,6 +274,7 @@ const CERT_CSS = `
   .contact a{color:#1d4ed8;text-decoration:none}
   .phone{display:inline-flex;align-items:center;gap:6px}
   .wa{width:16px;height:16px;border-radius:9999px;background:#16a34a;color:#fff;display:inline-grid;place-items:center;font-size:9px}
+  .call{margin-left:6px;padding:1px 8px;border:1px solid #c7d2fe;border-radius:9999px;font-size:11px}
   .details{display:flex;flex-direction:column;gap:12px}
   .details-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:8px;border-bottom:1px solid #DCC1B9}
   .details-head h2{margin:0;font-family:"Cormorant Garamond",Georgia,serif;font-size:22px;line-height:28px}
@@ -294,11 +308,11 @@ async function productPage(res, product) {
   const images = (product.imageUrls || []).filter(Boolean);
   const clothBadge = product.clothType === 'Silk' ? 'Pure Silk' : (product.categoryLabel || product.clothType || 'Textile');
   const clothType = product.categoryLabel || product.clothType || '—';
-  const phoneRaw = s.whatsapp || s.phone || '';
-  const phone = phoneRaw ? prettyPhone(String(phoneRaw).replace(/\D/g, '')) : '';
-  const phoneHref = s.whatsapp
-    ? `https://wa.me/${String(s.whatsapp).replace(/\D/g, '')}`
-    : (s.phone ? `tel:+${String(s.phone).replace(/\D/g, '')}` : '');
+  // Tapping the number opens a WhatsApp chat with the shop; the small button calls it.
+  const contact = await certificateContact(biz);
+  const phone = contact.whatsapp ? prettyPhone(contact.whatsapp) : '';
+  const waText = `Hi ${biz.name}, I scanned the certificate for ${product.name} (Serial ${product.qrCode}).`;
+  const phoneHref = contact.whatsapp ? `https://wa.me/${contact.whatsapp}?text=${encodeURIComponent(waText)}` : '';
   const site = s.website ? s.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') : '';
   const emblem = `${productSite()}/silk-mark-india-emblem.png`;
   const slides = images.map((src, i) => `
@@ -345,7 +359,7 @@ async function productPage(res, product) {
       </div>
       <div class="contact">
         <span>For further details</span>
-        ${phone ? `<a class="phone" href="${e(phoneHref)}"><span class="wa" aria-hidden="true">☎</span><span>${e(phone)}</span></a>` : ''}
+        ${phone ? `<span class="phone"><a class="phone" href="${e(phoneHref)}" target="_blank" rel="noopener" aria-label="WhatsApp ${e(biz.name)}"><span class="wa" aria-hidden="true">✆</span><span>${e(phone)}</span></a>${contact.phone ? `<a class="call" href="tel:+${e(contact.phone)}" aria-label="Call ${e(biz.name)}">Call</a>` : ''}</span>` : ''}
         ${site ? `<span>Visit: <a href="${e(s.website)}" target="_blank" rel="noopener">${e(site)}</a></span>` : ''}
         ${!phone && !site ? `<span>Visit: <a href="https://www.silkmarkindia.com" target="_blank" rel="noopener">www.silkmarkindia.com</a></span>` : ''}
       </div>
@@ -405,6 +419,7 @@ export async function certificateData(qrCode) {
   const biz = product && await Business.findById(product.businessId);
   if (!live(biz, 'productQr')) return null;
   const s = biz.storePage || {};
+  const contact = await certificateContact(biz);
   return {
     productName: product.name,
     qrCode: product.qrCode,
@@ -415,8 +430,8 @@ export async function certificateData(qrCode) {
     imageUrls: Array.isArray(product.imageUrls) ? product.imageUrls.filter(Boolean) : [],
     businessName: biz.name,
     tagline: s.tagline || '',
-    whatsapp: s.whatsapp || '',
-    phone: s.phone || '',
+    whatsapp: contact.whatsapp,
+    phone: contact.phone,
     website: s.website || '',
   };
 }
