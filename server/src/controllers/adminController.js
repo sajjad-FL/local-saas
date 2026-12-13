@@ -8,6 +8,9 @@ import { createAccount } from './authController.js';
 import { TYPES, attendanceDefault } from './businessController.js';
 import { cleanPhone } from '../services/staffService.js';
 
+// every add-on as true/false, for the admin pages
+const addonFlags = (b) => Object.fromEntries(Object.keys(ADDONS).map((k) => [k, !!b.addons?.[k]]));
+
 // Platform admin: sees every business and owner, pauses and resumes service, resets passwords.
 // Every change is written to AdminLog.
 
@@ -38,7 +41,7 @@ const businessRow = (b, nums) => ({
   writeEnabled: b.writeEnabled !== false,
   readOnlyAt: b.readOnlyAt || null,
   readOnlyReason: b.readOnlyReason || null,
-  addons: { productQr: !!b.addons?.productQr, storeQr: !!b.addons?.storeQr },
+  addons: addonFlags(b),
   owner: b.ownerId ? { _id: b.ownerId._id, name: b.ownerId.name, phone: b.ownerId.phone } : null,
   staffCount: b.staffIds?.length || 0,
   activeMembers: nums.members.get(String(b._id)) || 0,
@@ -282,7 +285,7 @@ export async function setBusinessWriteAccess(req, res, next) {
   }
 }
 
-// Switch paid add-ons on or off for one business: { productQr?: boolean, storeQr?: boolean }.
+// Switch paid add-ons on or off for one business: { productQr?, storeQr?, shopInventory?: boolean }.
 // Turning one off hides its pages and app access at once; the data (products, links) is kept.
 export async function setBusinessAddons(req, res, next) {
   try {
@@ -296,7 +299,7 @@ export async function setBusinessAddons(req, res, next) {
       await log(req, on ? 'addon_on' : 'addon_off', { businessId: b._id, userId: b.ownerId, detail: ADDONS[key] });
     }
     await b.save();
-    res.json({ ok: true, addons: { productQr: !!b.addons?.productQr, storeQr: !!b.addons?.storeQr } });
+    res.json({ ok: true, addons: addonFlags(b) });
   } catch (err) {
     next(err);
   }

@@ -36,11 +36,13 @@ const ACTIONS = {
 const ADDONS = [
   ['storeQr', 'Store QR page', 'One QR for the shop: customers see Google review, Instagram, Facebook, WhatsApp and directions. The admin or the owner (in Settings) fills the links.'],
   ['productQr', 'Product QR (ELQIVO app)', 'Products with photos and a certificate QR per product, made in the ELQIVO phone app with the owner’s usual login.'],
+  ['shopInventory', 'Shop inventory (QEVION app)', 'Scan barcodes to add products with ₹ prices, photos and stock counts, in the QEVION phone app with the owner’s usual login.'],
 ];
-const ADDON_SHORT = { storeQr: 'Store QR', productQr: 'Product QR' };
+const ADDON_SHORT = { storeQr: 'Store QR', productQr: 'Product QR', shopInventory: 'Inventory' };
 const ADDON_HINT = {
   storeQr: 'One shop QR for reviews, socials, WhatsApp and directions.',
   productQr: 'Photos and a certificate QR per product, from the ELQIVO app.',
+  shopInventory: 'Barcode scanning, prices and stock, from the QEVION app.',
 };
 const REASONS = ['Platform fee not paid', 'Requested by the owner', 'Account under review'];
 const WRITE_REASONS = ['Platform fee pending', 'Requested by the owner', 'Account under review'];
