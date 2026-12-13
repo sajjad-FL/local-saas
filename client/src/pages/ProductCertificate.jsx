@@ -18,6 +18,12 @@ function digits(value) {
   return String(value || '').replace(/\D/g, '');
 }
 
+// With the country code, as wa.me and tel: want it (a bare 10-digit number is Indian).
+function intlDigits(value) {
+  const n = digits(value);
+  return n.length === 10 ? `91${n}` : n;
+}
+
 function useCertFonts() {
   useEffect(() => {
     const id = 'cert-verify-fonts';
@@ -114,7 +120,9 @@ export default function ProductCertificate() {
   const phone = prettyPhone(data.phone);
   const wa = prettyPhone(data.whatsapp);
   const contactNumber = wa || phone;
-  const contactDigits = digits(data.whatsapp || data.phone);
+  const waDigits = intlDigits(data.whatsapp || data.phone);
+  const callDigits = intlDigits(data.phone || data.whatsapp);
+  const waText = `Hi ${data.businessName}, I scanned the certificate for ${data.productName} (Serial ${data.qrCode}).`;
   const site = siteLabel(data.website);
   const clothBadge = data.silk ? 'Pure Silk' : data.categoryLabel || data.clothType || 'Textile';
   const clothType = data.categoryLabel || data.clothType || (data.silk ? 'Mulberry Silk' : '—');
@@ -159,15 +167,25 @@ export default function ProductCertificate() {
             <span>For further details</span>
             <div className="cert-contact-rows">
               {contactNumber ? (
-                <a
-                  className="cert-phone-row"
-                  href={data.whatsapp ? `https://wa.me/${contactDigits}` : `tel:+${contactDigits}`}
-                >
-                  <span className="cert-wa-dot" aria-hidden="true">
-                    <span className="material-symbols-outlined">call</span>
-                  </span>
-                  <span>{contactNumber}</span>
-                </a>
+                <span className="cert-phone-line">
+                  {/* Tapping the number opens a WhatsApp chat with the shop; the small button calls it. */}
+                  <a
+                    className="cert-phone-row"
+                    href={`https://wa.me/${waDigits}?text=${encodeURIComponent(waText)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`WhatsApp ${data.businessName}`}
+                  >
+                    <span className="cert-wa-dot" aria-hidden="true">
+                      <span className="material-symbols-outlined">chat</span>
+                    </span>
+                    <span>{contactNumber}</span>
+                  </a>
+                  <a className="cert-call-btn" href={`tel:+${callDigits}`} aria-label={`Call ${data.businessName}`}>
+                    <span className="material-symbols-outlined" aria-hidden="true">call</span>
+                    Call
+                  </a>
+                </span>
               ) : null}
               {site ? (
                 <p>
