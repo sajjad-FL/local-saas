@@ -832,6 +832,7 @@ function BusinessDetail({ id, onClose, notify }) {
   const qc = useQueryClient();
   const [note, setNote] = useState(null);
   const [storeDlg, setStoreDlg] = useState(null); // 'enable' | 'manage'
+  const [loginDlg, setLoginDlg] = useState(false);
   const { data: b } = useQuery({ queryKey: ['admin', 'business', id], queryFn: () => api(`/admin/businesses/${id}`) });
   const refresh = () => qc.invalidateQueries({ queryKey: ['admin'] });
   const saveNote = useMutation({ mutationFn: () => api(`/admin/businesses/${id}/note`, { method: 'PUT', body: { note } }), onSuccess: () => { setNote(null); refresh(); } });
@@ -879,6 +880,9 @@ function BusinessDetail({ id, onClose, notify }) {
               <div className="admin-person">
                 <Avatar name={b.owner.name || b.owner.phone} />
                 <div className="grow"><b>{b.owner.name || 'Owner'}</b><span className="muted small">Owner · {b.owner.phone}</span></div>
+                {b.owner.role !== 'admin' && (
+                  <button type="button" className="btn btn-secondary today-icon-btn" onClick={() => setLoginDlg(true)} aria-label="Change login number or password" title="Change login number or password"><EditIcon size={16} /></button>
+                )}
                 <a className="btn btn-secondary today-icon-btn att-call" href={`tel:${b.owner.phone}`} aria-label="Call owner"><PhoneIcon size={17} /></a>
                 <a className="btn btn-secondary today-icon-btn" target="_blank" rel="noreferrer" href={waLink(b.owner.phone, `Hi ${b.owner.name || ''}, this is Local SaaS support about ${b.name}.`)} aria-label="WhatsApp owner"><WhatsAppIcon size={18} /></a>
               </div>
@@ -934,9 +938,120 @@ function BusinessDetail({ id, onClose, notify }) {
             <StoreQrDialog biz={b} enabling={storeDlg === 'enable'} onClose={() => setStoreDlg(null)}
               onDone={(msg) => { notify?.(msg); setStoreDlg('manage'); }} />
           )}
+          {loginDlg && b?.owner && <OwnerLoginDialog biz={b} notify={notify} onClose={() => setLoginDlg(false)} />}
         </AnimatePresence>,
         document.body,
       )}
+    </div>
+  );
+}
+
+// Owner's login, from the business window: change the mobile number they log in with, and set
+// a new password (typed by the admin, or a made-up temporary one). Both are logged.
+function OwnerLoginDialog({ biz, onClose, notify }) {
+  const qc = useQueryClient();
+  const owner = biz.owner;
+  const [phone, setPhone] = useState(owner.phone);
+  const [pwMode, setPwMode] = useState('type'); // 'type' | 'temp'
+  const [password, setPassword] = useState('');
+  const [mustChange, setMustChange] = useState(true);
+  const [shown, setShown] = useState(false);
+  const [result, setResult] = useState(null); // { password, mustChange, phone }
+  const [copied, setCopied] = useState(false);
+  const refresh = () => qc.invalidateQueries({ queryKey: ['admin'] });
+
+  const digits = phone.replace(/\D/g, '');
+  const phoneChanged = digits !== owner.phone;
+  const phoneError = phoneChanged && digits.length !== 10 ? 'Enter a 10-digit mobile number.' : '';
+  const savePhone = useMutation({
+    mutationFn: () => api(`/admin/businesses/${biz._id}`, { method: 'PATCH', body: { ownerPhone: digits } }),
+    onSuccess: () => { refresh(); notify?.(`Login number changed to ${digits}`); },
+  });
+
+  const pwError = pwMode === 'type' && password && password.length < 6 ? 'At least 6 characters.' : '';
+  const canSetPw = pwMode === 'temp' || (password.length >= 6 && password.length <= 100);
+  const savePw = useMutation({
+    mutationFn: () => api(`/admin/owners/${owner._id}/reset-password`, {
+      method: 'POST',
+      body: pwMode === 'type' ? { password, mustChange } : {},
+    }),
+    onSuccess: (d) => { setCopied(false); setResult({ password: d.tempPassword, mustChange: d.mustChangePassword, phone: owner.phone }); refresh(); },
+  });
+
+  if (result) {
+    const msg = `Hi ${owner.name || ''}, your Quivom password was changed by support. Log in at ${window.location.origin}/login with ${result.phone} and this password: ${result.password}${result.mustChange ? ' — you\'ll be asked to set your own.' : ''}`;
+    return (
+      <div className="modal-overlay" onClick={onClose}>
+        <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }} className="modal-content" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+          <h3 className="form-title" style={{ marginTop: 0 }}>Password changed</h3>
+          <p className="small muted">
+            For {owner.name || result.phone} ({result.phone}). It's shown only now: send it to them.
+            {result.mustChange ? ' They\'ll set their own password when they next log in.' : ' They can keep using it.'}
+          </p>
+          <div className="admin-temp"><code>{result.password}</code>
+            <button type="button" className="btn-secondary" onClick={() => { navigator.clipboard?.writeText(result.password); setCopied(true); }}><CopyIcon size={14} /> {copied ? 'Copied' : 'Copy'}</button>
+          </div>
+          <div className="expense-form-actions">
+            <a className="btn btn-secondary" target="_blank" rel="noreferrer" href={waLink(result.phone, msg)}><WhatsAppIcon size={15} /> Send on WhatsApp</a>
+            <button type="button" className="btn" onClick={onClose}>Done</button>
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }} className="modal-content" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+        <div className="form-header" style={{ marginBottom: 8 }}>
+          <h3 className="form-title" style={{ margin: 0 }}>{owner.name || 'Owner'}'s login</h3>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><XIcon size={14} /></button>
+        </div>
+
+        <form className="admin-login-block" onSubmit={(e) => { e.preventDefault(); if (phoneChanged && !phoneError) savePhone.mutate(); }}>
+          <label className="field">
+            <span className="input-label">Mobile number (login)</span>
+            <input value={phone} onChange={(e) => { setPhone(e.target.value); savePhone.reset(); }} inputMode="numeric" maxLength={14} autoComplete="off" aria-invalid={!!phoneError} />
+            {phoneError
+              ? <span className="field-error">{phoneError}</span>
+              : <span className={`field-hint ${phoneChanged ? 'amber-text' : ''}`}>{phoneChanged ? 'They will log in with the new number. Tell them first.' : 'Used on every business they own.'}</span>}
+          </label>
+          {savePhone.error && <p className="error" role="alert">{savePhone.error.message}</p>}
+          {savePhone.isSuccess && !phoneChanged && <p className="small green-text" role="status">Number saved.</p>}
+          <div className="expense-form-actions">
+            <button type="submit" className="btn" disabled={!phoneChanged || !!phoneError || savePhone.isPending}>{savePhone.isPending ? 'Saving…' : 'Save number'}</button>
+          </div>
+        </form>
+
+        <form className="admin-login-block" onSubmit={(e) => { e.preventDefault(); if (canSetPw) savePw.mutate(); }}>
+          <span className="input-label">Password</span>
+          <div className="admin-pw-modes" role="radiogroup" aria-label="New password">
+            <label><input type="radio" name="pwmode" checked={pwMode === 'type'} onChange={() => setPwMode('type')} /> Type a new one</label>
+            <label><input type="radio" name="pwmode" checked={pwMode === 'temp'} onChange={() => setPwMode('temp')} /> Make a temporary one</label>
+          </div>
+          {pwMode === 'type' ? (
+            <>
+              <div className="field">
+                <span className="admin-pw-input">
+                  <input type={shown ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} maxLength={100} autoComplete="new-password" placeholder="At least 6 characters" aria-label="New password" aria-invalid={!!pwError} />
+                  <button type="button" className="btn-secondary" onClick={() => setShown(!shown)} aria-label={shown ? 'Hide password' : 'Show password'}><EyeIcon size={15} /></button>
+                </span>
+                {pwError && <span className="field-error">{pwError}</span>}
+              </div>
+              <label className="admin-new-addon">
+                <input type="checkbox" checked={mustChange} onChange={(e) => setMustChange(e.target.checked)} /> Ask them to set their own at next login
+              </label>
+            </>
+          ) : (
+            <p className="small muted" style={{ margin: '6px 0 0' }}>An 8-character password is made up and shown once. They set their own at next login.</p>
+          )}
+          <p className="small muted" style={{ margin: '6px 0 0' }}>Their current password stops working straight away.</p>
+          {savePw.error && <p className="error" role="alert">{savePw.error.message}</p>}
+          <div className="expense-form-actions">
+            <button type="submit" className="btn" disabled={!canSetPw || savePw.isPending}>{savePw.isPending ? 'Saving…' : 'Set password'}</button>
+          </div>
+        </form>
+      </motion.div>
     </div>
   );
 }

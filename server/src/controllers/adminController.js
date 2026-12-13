@@ -42,7 +42,7 @@ const businessRow = (b, nums) => ({
   readOnlyAt: b.readOnlyAt || null,
   readOnlyReason: b.readOnlyReason || null,
   addons: addonFlags(b),
-  owner: b.ownerId ? { _id: b.ownerId._id, name: b.ownerId.name, phone: b.ownerId.phone } : null,
+  owner: b.ownerId ? { _id: b.ownerId._id, name: b.ownerId.name, phone: b.ownerId.phone, role: b.ownerId.role } : null,
   staffCount: b.staffIds?.length || 0,
   activeMembers: nums.members.get(String(b._id)) || 0,
   receivedThisMonth: nums.month.get(String(b._id)) || 0,
@@ -103,7 +103,7 @@ export async function listBusinesses(req, res, next) {
 
 export async function getBusinessDetail(req, res, next) {
   try {
-    const b = await Business.findById(req.params.id).populate('ownerId', 'name phone').populate('staffIds', 'name phone');
+    const b = await Business.findById(req.params.id).populate('ownerId', 'name phone role').populate('staffIds', 'name phone');
     if (!b) return res.status(404).json({ error: 'business not found' });
     const [nums, members, paid, logs] = await Promise.all([
       businessNumbers([b._id]),
@@ -429,12 +429,19 @@ export async function resetPassword(req, res, next) {
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ error: 'account not found' });
     if (user.role === 'admin') return res.status(400).json({ error: "admin passwords can't be reset here" });
-    const temp = crypto.randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').slice(0, 8);
-    user.passwordHash = await bcrypt.hash(temp, 10);
-    user.mustChangePassword = true; // they pick their own at the next sign-in
+    // The admin may type the new password; otherwise a temporary one is made up.
+    const typed = req.body?.password;
+    if (typed !== undefined && (typeof typed !== 'string' || typed.length < 6 || typed.length > 100)) {
+      return res.status(400).json({ error: 'password must be 6 to 100 characters' });
+    }
+    const password = typed ?? crypto.randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').slice(0, 8);
+    // A made-up password is always temporary; a typed one is unless the admin says otherwise.
+    const mustChange = typed === undefined || req.body?.mustChange !== false;
+    user.passwordHash = await bcrypt.hash(password, 10);
+    user.mustChangePassword = mustChange; // true: they pick their own at the next sign-in
     await user.save();
-    await log(req, 'reset_password', { userId: user._id });
-    res.json({ tempPassword: temp });
+    await log(req, 'reset_password', { userId: user._id, detail: typed === undefined ? 'temporary password' : `set by admin${mustChange ? ', change at next login' : ''}` });
+    res.json({ tempPassword: password, mustChangePassword: mustChange });
   } catch (err) {
     next(err);
   }
