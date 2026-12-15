@@ -1,0 +1,131 @@
+// Pure helpers for QEVION billing: phone numbers, bill totals and WhatsApp message text.
+// No database here, so test.js can check them.
+
+// A WhatsApp number as digits with the country code. A bare 10-digit number (or 0 + 10) is Indian.
+// Returns null when it can't be a phone number.
+export function normalizeWhatsApp(raw) {
+  let d = String(raw ?? '').replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  if (d.length === 10) {
+    return /^[6-9]/.test(d) ? `91${d}` : null; // Indian mobiles start 6–9
+  }
+  if (d.length === 12 && d.startsWith('91')) return /^[6-9]/.test(d.slice(2)) ? d : null;
+  return d.length >= 11 && d.length <= 15 ? d : null;
+}
+
+export const prettyPhone = (d) => (d && d.length === 12 && d.startsWith('91') ? `+91 ${d.slice(2, 7)} ${d.slice(7)}` : d ? `+${d}` : '');
+
+export const rupees = (paise) => {
+  const r = paise / 100;
+  return `₹${Number.isInteger(r) ? r.toLocaleString('en-IN') : r.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+// lines: [{ qty, pricePaise }]. Discount is capped at the subtotal. Weighed items round to the paisa.
+export function billTotals(lines, discountPaise = 0) {
+  const items = lines.map((l) => ({ ...l, totalPaise: Math.round(l.qty * l.pricePaise) }));
+  const subtotalPaise = items.reduce((sum, l) => sum + l.totalPaise, 0);
+  const discount = Math.min(Math.max(0, discountPaise), subtotalPaise);
+  return { items, subtotalPaise, discountPaise: discount, totalPaise: subtotalPaise - discount };
+}
+
+const MODE_LABEL = { cash: 'Cash', upi: 'UPI', card: 'Card', other: 'Other', credit: 'Credit (pay later)' };
+export const paymentLabel = (mode) => MODE_LABEL[mode] || 'Other';
+
+export function billDate(date, timeZone = 'Asia/Kolkata') {
+  return new Date(date).toLocaleString('en-IN', { timeZone, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+// Indian financial year (April to March) a date falls in, e.g. "2026-27".
+export function fyLabel(date = new Date(), timeZone = 'Asia/Kolkata') {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric' })
+    .formatToParts(new Date(date)).map((p) => [p.type, p.value]));
+  const y = Number(parts.year);
+  const start = Number(parts.month) >= 4 ? y : y - 1;
+  return `${start}-${String((start + 1) % 100).padStart(2, '0')}`;
+}
+
+export const billNoFor = (fy, n) => (fy && fy !== 'legacy' ? `${fy}/${String(n).padStart(4, '0')}` : String(n));
+
+const UNIT_LABEL = { pcs: '', kg: ' kg', g: ' g', l: ' L', ml: ' ml', m: ' m' };
+export const qtyLabel = (qty, unit = 'pcs') => `${Number(qty).toLocaleString('en-IN', { maximumFractionDigits: 3 })}${UNIT_LABEL[unit] ?? ''}`;
+
+// What is still owed on a bill: total, less paid at the counter, less returns taken off the account.
+export function billDue(bill) {
+  if (bill.cancelledAt || bill.paymentMode !== 'credit') return 0;
+  const creditReturns = (bill.returns || []).filter((r) => r.refundMode === 'credit').reduce((s, r) => s + r.refundPaise, 0);
+  return Math.max(0, bill.totalPaise - (bill.paidPaise ?? 0) - creditReturns);
+}
+
+// upi://pay link: any UPI app opens it with the amount filled in. Also the content of the QR.
+export function upiLink({ upiId, payee, amountPaise, note }) {
+  if (!upiId) return null;
+  const q = new URLSearchParams({ pa: upiId, pn: (payee || '').slice(0, 50), cu: 'INR' });
+  if (amountPaise > 0) q.set('am', (amountPaise / 100).toFixed(2));
+  if (note) q.set('tn', note.slice(0, 50));
+  return `upi://pay?${q.toString().replace(/\+/g, '%20')}`;
+}
+
+const MAX_MESSAGE_LINES = 25; // longer bills list the first items and point to the link
+
+// The text WhatsApp opens with when the shop sends a bill.
+export function billMessage({ shopName, bill, url, timeZone }) {
+  const number = bill.billNo || bill.number;
+  const items = bill.items || [];
+  const shown = items.length > MAX_MESSAGE_LINES ? items.slice(0, MAX_MESSAGE_LINES - 5) : items;
+  const lines = [
+    `*${shopName}*`,
+    `Bill ${number} · ${billDate(bill.soldAt || bill.createdAt, timeZone)}`,
+    '',
+    ...shown.map((l) => `${l.name} × ${qtyLabel(l.qty, l.unit)} = ${rupees(l.totalPaise)}`),
+  ];
+  if (shown.length < items.length) lines.push(`…and ${items.length - shown.length} more items${url ? ' (see the link)' : ''}`);
+  lines.push('');
+  if (bill.discountPaise > 0) {
+    lines.push(`Subtotal ${rupees(bill.subtotalPaise)}`, `Discount −${rupees(bill.discountPaise)}`);
+  }
+  if (bill.paymentMode === 'credit') {
+    lines.push(`*Total ${rupees(bill.totalPaise)}*`);
+    if (bill.paidPaise > 0) lines.push(`Paid ${rupees(bill.paidPaise)}`);
+    const due = billDue(bill);
+    if (due > 0) lines.push(`*To pay ${rupees(due)}*`);
+  } else {
+    lines.push(`*Total ${rupees(bill.totalPaise)}* (${paymentLabel(bill.paymentMode)})`);
+  }
+  if (bill.returnedPaise > 0) lines.push(`Returned −${rupees(bill.returnedPaise)}`);
+  if (url) lines.push('', `View your bill: ${url}`);
+  lines.push('', `Thank you${bill.customerName ? `, ${bill.customerName}` : ''}! Visit again.`);
+  return lines.join('\n');
+}
+
+// A polite nudge about what a customer owes, with a UPI link when the shop has one.
+export function reminderMessage({ shopName, name, balancePaise, upiId }) {
+  const first = (name || '').trim().split(/\s+/)[0];
+  const lines = [
+    `Hi${first ? ` ${first}` : ''}, a gentle reminder from *${shopName}*.`,
+    `Your balance with us is *${rupees(balancePaise)}*.`,
+  ];
+  const link = upiLink({ upiId, payee: shopName, amountPaise: balancePaise, note: `${shopName} balance` });
+  if (link) lines.push('', `Pay by UPI to ${upiId}`);
+  lines.push('', 'Thank you!');
+  return lines.join('\n');
+}
+
+// Offer text for one customer: {name} becomes their name ("there" when we don't know it).
+export function promoMessage(template, { name, shopName }) {
+  const first = (name || '').trim().split(/\s+/)[0];
+  const body = template.replaceAll('{name}', first || 'there').replaceAll('{shop}', shopName || '');
+  return `${body}\n\n— ${shopName}\nReply STOP to stop offers.`;
+}
+
+export const waLink = (phone, text) => `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+
+// Midnight today in the shop's time zone, as a Date.
+export function startOfDay(now = new Date(), timeZone = 'Asia/Kolkata') {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(now).map((p) => [p.type, p.value]));
+  const wallAsUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+  const offset = wallAsUtc - Math.floor(now.getTime() / 1000) * 1000; // zone ahead of UTC by this much
+  return new Date(Date.UTC(+parts.year, +parts.month - 1, +parts.day) - offset);
+}
