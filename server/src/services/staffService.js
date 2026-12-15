@@ -64,6 +64,8 @@ export function levelNeeded(method, path) {
   if (/\/members\/[^/]+\/(move|pause|resume)$/.test(p)) return 2;
   if (/\/(groups|plans|rooms|catalogue)(\/[^/]+\/floors)?$/.test(p)) return 2; // setup
   if (/\/checkin-link$/.test(p)) return 2;
+  if (/\/inventory\/(promotions|bills\/[^/]+\/(cancel|return))$/.test(p)) return 2; // QEVION: offers, cancelling or returning on a bill
+  if (/\/inventory\/account-deletion$/.test(p)) return 0; // anyone may ask for their own account to go
   if (/\/members\/[^/]+\/share$/.test(p)) return 0;
   return 1;
 }

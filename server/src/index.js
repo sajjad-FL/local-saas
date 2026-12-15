@@ -8,6 +8,8 @@ import { apiRoutes } from './routes/index.js';
 import { publicRoutes } from './routes/publicRoutes.js';
 import { adminRoutes } from './routes/adminRoutes.js';
 import { publicPages } from './addons/publicPages.js';
+import { billPages } from './addons/billingRoutes.js';
+import { migrateInventory } from './addons/models.js';
 import { uploadBodyLimit } from './addons/productRoutes.js';
 import { requireAuth, requireAdmin } from './middlewares/authMiddleware.js';
 import { errorHandler } from './middlewares/errorMiddleware.js';
@@ -44,6 +46,7 @@ app.options('/{*any}', cors(corsOptions));
 // path first with a higher limit (the parser below then skips the already-read body).
 app.use('/api/businesses/:bizId/elqivo/uploads', express.json({ limit: uploadBodyLimit() }));
 app.use(publicPages); // add-on pages a scanned QR opens: /store/:slug, /v/:qrCode, /p/:slug
+app.use(billPages); // QEVION: the bill a customer opens from WhatsApp (/bill/:token), privacy and account-deletion pages
 app.use(express.json({ limit: '5mb' })); // biometric attendance imports can be ~1 MB a month
 
 // Routes
@@ -69,6 +72,7 @@ app.use(errorHandler);
 // Background Jobs
 await rollCycles(); // Catch up on missed days at boot
 await applyHostelAttendanceDefault();
+await migrateInventory().catch((err) => console.error('QEVION migration', err.message)); // bill numbers per financial year
 startCron();
 
 const port = process.env.PORT || 4000;

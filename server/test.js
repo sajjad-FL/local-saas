@@ -146,3 +146,80 @@ assert.deepEqual(
 assert.equal(csv([['a', 'b"c'], [1, null]]), '"a","b""c"\r\n"1",""');
 
 console.log('all checks passed');
+
+// QEVION billing: WhatsApp numbers, bill totals and message text
+{
+  const { normalizeWhatsApp, billTotals, billMessage, promoMessage, startOfDay, waLink } = await import('./src/addons/billing.js');
+  assert.equal(normalizeWhatsApp('98765 43210'), '919876543210');
+  assert.equal(normalizeWhatsApp('+91 98765-43210'), '919876543210');
+  assert.equal(normalizeWhatsApp('09876543210'), '919876543210');
+  assert.equal(normalizeWhatsApp('0091 9876543210'), '919876543210');
+  assert.equal(normalizeWhatsApp('1234567890'), null); // not an Indian mobile
+  assert.equal(normalizeWhatsApp('12'), null);
+  assert.equal(normalizeWhatsApp('+44 7700 900123'), '447700900123');
+
+  const t = billTotals([{ qty: 2, pricePaise: 5000 }, { qty: 1, pricePaise: 2550 }], 1000);
+  assert.deepEqual(t.items.map((l) => l.totalPaise), [10000, 2550]);
+  assert.equal(t.subtotalPaise, 12550);
+  assert.equal(t.totalPaise, 11550);
+  assert.equal(billTotals([{ qty: 1, pricePaise: 100 }], 500).totalPaise, 0); // discount capped at subtotal
+
+  const text = billMessage({
+    shopName: 'Asha Stores',
+    bill: { number: 7, createdAt: new Date('2026-12-15T06:30:00Z'), ...t, items: t.items.map((l, i) => ({ ...l, name: `Item ${i}` })), paymentMode: 'upi', customerName: 'Ravi' },
+    url: 'https://quivom.com/bill/abc',
+  });
+  assert.match(text, /\*Asha Stores\*/);
+  assert.match(text, /Bill 7 · 15 Dec 2026/);
+  assert.match(text, /Item 0 × 2 = ₹100/);
+  assert.match(text, /Discount −₹10/);
+  assert.match(text, /\*Total ₹115\.50\* \(UPI\)/);
+  assert.match(text, /https:\/\/quivom\.com\/bill\/abc/);
+
+  assert.match(promoMessage('Hi {name}, 20% off this week!', { name: 'Ravi Kumar', shopName: 'Asha' }), /^Hi Ravi, 20% off/);
+  assert.match(promoMessage('Hi {name}!', { name: '', shopName: 'Asha' }), /^Hi there!/);
+  assert.equal(waLink('919876543210', 'a b'), 'https://wa.me/919876543210?text=a%20b');
+
+  // 15 Dec 2026, 02:00 IST is still 15 Dec: midnight IST = 14 Dec 18:30 UTC
+  assert.deepEqual(startOfDay(new Date('2026-12-14T20:30:00Z'), 'Asia/Kolkata'), new Date('2026-12-14T18:30:00Z'));
+  assert.deepEqual(startOfDay(new Date('2026-12-15T10:00:00Z'), 'UTC'), new Date('2026-12-15T00:00:00Z'));
+
+  // Financial year and bill numbers: April starts a new year, 31 Mar 23:00 IST is still the old one
+  const { fyLabel, billNoFor, billDue, upiLink, qtyLabel, reminderMessage } = await import('./src/addons/billing.js');
+  assert.equal(fyLabel(new Date('2026-12-15T06:00:00Z')), '2026-27');
+  assert.equal(fyLabel(new Date('2027-03-31T17:00:00Z')), '2026-27');
+  assert.equal(fyLabel(new Date('2027-03-31T19:00:00Z')), '2027-28'); // 1 Apr 00:30 IST
+  assert.equal(fyLabel(new Date('2099-06-01T00:00:00Z')), '2099-00');
+  assert.equal(billNoFor('2026-27', 143), '2026-27/0143');
+  assert.equal(billNoFor('legacy', 12), '12');
+
+  // Weighed items round to the paisa
+  assert.equal(billTotals([{ qty: 1.5, pricePaise: 4600 }, { qty: 0.333, pricePaise: 1000 }]).subtotalPaise, 6900 + 333);
+  assert.equal(qtyLabel(1.5, 'kg'), '1.5 kg');
+  assert.equal(qtyLabel(3, 'pcs'), '3');
+
+  // Credit: what is still due after a part payment and a return taken off the account
+  assert.equal(billDue({ paymentMode: 'credit', totalPaise: 50000, paidPaise: 10000, returns: [] }), 40000);
+  assert.equal(billDue({ paymentMode: 'credit', totalPaise: 50000, paidPaise: 10000, returns: [{ refundMode: 'credit', refundPaise: 5000 }, { refundMode: 'cash', refundPaise: 999 }] }), 35000);
+  assert.equal(billDue({ paymentMode: 'cash', totalPaise: 50000 }), 0);
+  assert.equal(billDue({ paymentMode: 'credit', totalPaise: 50000, paidPaise: 0, cancelledAt: new Date() }), 0);
+
+  const credit = billMessage({ shopName: 'Asha', bill: { billNo: '2026-27/0009', createdAt: new Date(), items: [{ name: 'Rice', qty: 2.5, unit: 'kg', totalPaise: 15000 }], subtotalPaise: 15000, discountPaise: 0, totalPaise: 15000, paymentMode: 'credit', paidPaise: 5000 } });
+  assert.match(credit, /Bill 2026-27\/0009/);
+  assert.match(credit, /Rice × 2\.5 kg = ₹150/);
+  assert.match(credit, /Paid ₹50\n\*To pay ₹100\*/);
+
+  // Long bills list the first items so the wa.me link stays short enough to open
+  const many = Array.from({ length: 60 }, (_, i) => ({ name: `Item number ${i}`, qty: 1, totalPaise: 100 }));
+  const long = billMessage({ shopName: 'A', bill: { number: 1, createdAt: new Date(), items: many, subtotalPaise: 6000, discountPaise: 0, totalPaise: 6000, paymentMode: 'cash' }, url: 'https://x/bill/y' });
+  assert.match(long, /…and 40 more items \(see the link\)/);
+  assert.ok(encodeURIComponent(long).length < 2000);
+
+  assert.equal(upiLink({ upiId: 'shop@okaxis', payee: 'Asha Stores', amountPaise: 41200, note: 'Bill 1' }), 'upi://pay?pa=shop%40okaxis&pn=Asha%20Stores&cu=INR&am=412.00&tn=Bill%201');
+  assert.equal(upiLink({ upiId: '', amountPaise: 1 }), null);
+  const nudge = reminderMessage({ shopName: 'Asha', name: 'Ravi Kumar', balancePaise: 54000, upiId: 'shop@okaxis' });
+  assert.match(nudge, /^Hi Ravi, a gentle reminder from \*Asha\*/);
+  assert.match(nudge, /balance with us is \*₹540\*/);
+  assert.match(nudge, /Pay by UPI to shop@okaxis/);
+}
+console.log('billing helpers ok');
