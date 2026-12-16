@@ -7,7 +7,9 @@
     "start": "node src/index.js",
     "test": "node test.js",
     "make-admin": "node scripts/make-admin.js",
-    "make-test-account": "node scripts/make-test-account.js"
+    "make-test-account": "node scripts/make-test-account.js",
+    "make-qevion-test-account": "node scripts/make-qevion-test-account.js",
+    "make-qevion-demo-shops": "node scripts/make-qevion-demo-shops.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1186.0",

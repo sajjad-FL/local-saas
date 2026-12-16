@@ -27,7 +27,10 @@ export function publicBase(req) {
   const fromEnv = process.env.PUBLIC_PAGES_URL;
   if (fromEnv) return fromEnv.replace(/\/$/, '');
   const host = req.get('x-forwarded-host') || req.get('host');
-  return `${req.protocol}://${host}`;
+  // Behind nginx the request arrives as http; a public address is always served over https.
+  const forwarded = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
+  const proto = PRIVATE_HOST.test(host || '') ? (forwarded || req.protocol) : 'https';
+  return `${proto}://${host}`;
 }
 
 export const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);

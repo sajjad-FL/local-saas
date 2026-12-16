@@ -1,5 +1,6 @@
 // Shared by the product and billing routes: catalog rows, quantities and the stock history log.
 import { InventoryStockMove } from './models.js';
+import { serializeBatches } from './batches.js';
 import { User } from '../models/User.js';
 
 const bizId = (req) => req.business._id;
@@ -17,11 +18,44 @@ const listItem = (p) => ({
   reorderLevel: p.reorderLevel || 0,
   brand: p.brand ?? null,
   category: p.category ?? null,
+  // searched on the phone: part no. / size, vehicle model / colour
+  sku: p.sku ?? null,
+  color: p.color ?? null,
   imageUrl: p.imageUrl ?? null,
+  ...sellFields(p),
   createdAt: p.createdAt,
   updatedAt: p.updatedAt,
 });
 export const serializeListItem = listItem;
+
+// How it's sold: second price, packs, service or goods, tap button. The phone bills offline from these.
+export function sellFields(p) {
+  return {
+    wholesalePricePaise: p.wholesalePricePaise ?? null,
+    packs: (p.packs || []).map((k) => ({
+      name: k.name,
+      size: k.size,
+      pricePaise: k.pricePaise,
+      wholesalePricePaise: k.wholesalePricePaise ?? null,
+    })),
+    kind: p.kind || 'goods',
+    favorite: !!p.favorite,
+    tracksBatches: !!p.tracksBatches,
+    batches: serializeBatches(p),
+    gstRate: p.gstRate ?? null,
+    hsn: p.hsn ?? null,
+    mrpPaise: p.mrpPaise ?? null,
+  };
+}
+
+// The fields a catalog row needs (list, sync, dashboard).
+export const LIST_SELECT = 'name barcode pricePaise costPaise unit stockQty reorderLevel brand category sku color imageUrl wholesalePricePaise packs kind favorite tracksBatches batches gstRate hsn mrpPaise createdAt updatedAt';
+
+// Goods only: services have no stock to run low on.
+export const GOODS = { kind: { $ne: 'service' } };
+
+// How much of the product's own unit a bill line takes from stock (packs × pack size; services none).
+export const stockUnits = (line, qty) => (line.service ? 0 : roundQty(qty * (line.packSize || 1)));
 export { listItem };
 
 // Whole numbers for pieces; up to 3 decimals for weight and volume.

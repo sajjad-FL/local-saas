@@ -10,18 +10,21 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { Business } from '../models/index.js';
+import { Business, User } from '../models/index.js';
 import { Expense } from '../models/Expense.js';
 import {
   AUDIENCES, InventoryBill, InventoryCounter, InventoryCustomer, InventoryPayment, InventoryProduct, InventoryPromotion,
-  InventoryShop, InventoryTombstone, PAID_MODES, PAYMENT_MODES, AccountDeletionRequest,
+  InventoryShop, InventorySupplier, InventoryTombstone, PAID_MODES, PAYMENT_MODES, AccountDeletionRequest,
 } from './models.js';
 import {
   billDate, billDue, billMessage, billNoFor, billTotals, fyLabel, normalizeWhatsApp, paymentLabel, prettyPhone,
-  promoMessage, qtyLabel, reminderMessage, rupees, startOfDay, upiLink, waLink,
+  lineBatchLabel, lineQtyLabel, promoMessage, qtyLabel, reminderMessage, rupees, startOfDay, upiLink, waLink,
 } from './billing.js';
 import { bad, escapeHtml as e, publicBase, wrap } from './common.js';
-import { escapeRegex, logStock, roundQty, serializeListItem } from './stock.js';
+import { SHOP_KINDS, lineDetail, shopKindOf } from './shopKinds.js';
+import { gstBreakup, invoiceHtml, savedPaise } from './invoice.js';
+import { LIST_SELECT, escapeRegex, logStock, roundQty, serializeListItem, stockUnits } from './stock.js';
+import { changeBatches, putBack, sellOrder, takeUnits, unitsToReturn } from './batches.js';
 
 const MAX_PAISE = 1_000_000_000; // ₹1 crore
 const MAX_LINES = 200;
@@ -32,7 +35,9 @@ export const billingRoutes = Router({ mergeParams: true });
 const bizId = (req) => req.business._id;
 const tz = (req) => req.business.timezone || 'Asia/Kolkata';
 const validId = (id) => mongoose.isValidObjectId(id);
-const billUrl = (req, bill) => `${publicBase(req)}/bill/${bill.shareToken}`;
+// Under /api so it reaches this server: on quivom.com only /api/* goes to the API, every other path
+// is the website (which also forwards old /bill/<token> links here).
+const billUrl = (req, bill) => `${publicBase(req)}/api/bill/${bill.shareToken}`;
 const oid = (id) => new mongoose.Types.ObjectId(String(id));
 
 async function shopSettings(req) {
@@ -51,6 +56,7 @@ function serializeCustomer(req, c, settings) {
     name: c.name ?? null,
     promoOptIn: !!c.promoOptIn,
     optInAt: c.optInAt ?? null,
+    priceLevel: c.priceLevel === 'wholesale' ? 'wholesale' : 'retail',
     billCount: c.billCount ?? 0,
     totalSpentPaise: c.totalSpentPaise ?? 0,
     balancePaise,
@@ -87,6 +93,15 @@ function serializeBill(req, b) {
       pricePaise: l.pricePaise,
       totalPaise: l.totalPaise,
       returnedQty: l.returnedQty || 0,
+      packName: l.packName ?? null,
+      detail: l.detail || null,
+      gstRate: l.gstRate ?? null,
+      hsn: l.hsn ?? null,
+      mrpPaise: l.mrpPaise ?? null,
+      packSize: l.packSize ?? null,
+      baseUnit: l.baseUnit ?? null,
+      service: !!l.service,
+      batches: (l.batches || []).map((x) => ({ batchNo: x.batchNo, expiry: x.expiry ?? null, units: x.units })),
     })),
     subtotalPaise: b.subtotalPaise,
     discountPaise: b.discountPaise,
@@ -96,6 +111,8 @@ function serializeBill(req, b) {
     paidMode: b.paidMode ?? null,
     duePaise: billDue(b),
     returnedPaise: b.returnedPaise || 0,
+    gst: gstBreakup(b),
+    savedPaise: savedPaise(b),
     returns: (b.returns || []).map((r) => ({ refundPaise: r.refundPaise, refundMode: r.refundMode, at: r.at, items: r.items })),
     note: b.note ?? null,
     shareUrl,
@@ -158,9 +175,16 @@ function pastTime(value) {
 }
 
 // Find the customer by number, or create them. A name or opt-in given here updates them.
-async function upsertCustomer(req, { phone, name, promoOptIn }) {
+// retail | wholesale: which price their bills use.
+function cleanPriceLevel(v) {
+  if (v !== 'retail' && v !== 'wholesale') throw bad(400, 'priceLevel must be retail or wholesale');
+  return v;
+}
+
+async function upsertCustomer(req, { phone, name, promoOptIn, priceLevel }) {
   const set = {};
   if (name) set.name = name;
+  if (priceLevel) set.priceLevel = cleanPriceLevel(priceLevel);
   if (typeof promoOptIn === 'boolean') set.promoOptIn = promoOptIn;
   if (promoOptIn === true) set.optInAt = new Date();
   return InventoryCustomer.findOneAndUpdate(
@@ -176,11 +200,19 @@ async function upsertCustomer(req, { phone, name, promoOptIn }) {
 function serializeSettings(req, s) {
   return {
     shopName: req.business.name,
+    // Set by the platform admin: the app's words, fields and screens follow it.
+    shopKind: shopKindOf(req.business),
+    shopKindLabel: SHOP_KINDS[shopKindOf(req.business)].label,
     address: s.address ?? req.business.storePage?.address ?? null,
     phone: s.phone ?? req.business.storePage?.phone ?? req.business.storePage?.whatsapp ?? null,
     upiId: s.upiId ?? null,
     billFooter: s.billFooter ?? null,
     creditEnabled: !!s.creditEnabled,
+    wholesaleEnabled: !!s.wholesaleEnabled,
+    wholesaleLabel: s.wholesaleLabel || 'Wholesale',
+    batchesEnabled: !!s.batchesEnabled,
+    licenceNo: s.licenceNo ?? null, // drug licence, printed on bills
+    gstin: s.gstin ?? null, // set: bills are tax invoices with a GST breakup
     paper: s.paper || '80',
     timezone: tz(req),
     fy: fyLabel(new Date(), tz(req)),
@@ -222,6 +254,21 @@ billingRoutes.patch('/settings', wrap(async (req, res) => {
   if (b.paper !== undefined) {
     if (!['58', '80', 'a4'].includes(b.paper)) throw bad(400, 'paper must be 58, 80 or a4');
     set.paper = b.paper;
+  }
+  if (b.wholesaleEnabled !== undefined) {
+    if (typeof b.wholesaleEnabled !== 'boolean') throw bad(400, 'wholesaleEnabled must be true or false');
+    set.wholesaleEnabled = b.wholesaleEnabled;
+  }
+  text('wholesaleLabel', 20);
+  text('licenceNo', 60);
+  if (b.gstin !== undefined) {
+    const g = String(b.gstin ?? '').replace(/\s/g, '').toUpperCase();
+    if (g && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(g)) throw bad(400, 'GSTIN is 15 characters, like 27AABCR4821K1Z5');
+    if (g) set.gstin = g; else unset.gstin = 1;
+  }
+  if (b.batchesEnabled !== undefined) {
+    if (typeof b.batchesEnabled !== 'boolean') throw bad(400, 'batchesEnabled must be true or false');
+    set.batchesEnabled = b.batchesEnabled;
   }
   if (b.shopName !== undefined) {
     if (!req.access?.owner) throw bad(403, 'Only the owner can rename the shop');
@@ -318,6 +365,7 @@ billingRoutes.patch('/customers/:id', wrap(async (req, res) => {
     if (b.promoOptIn && !customer.promoOptIn) customer.optInAt = new Date();
     customer.promoOptIn = b.promoOptIn;
   }
+  if (b.priceLevel !== undefined) customer.priceLevel = cleanPriceLevel(b.priceLevel);
   if (b.phone !== undefined) {
     const phone = cleanPhone(b.phone);
     if (phone !== customer.phone && await InventoryCustomer.exists({ businessId: bizId(req), phone })) {
@@ -389,7 +437,7 @@ billingRoutes.post('/customers/:id/reminded', wrap(async (req, res) => {
 // ---------------------------------------------------------------- bills
 
 // Body: {
-//   items: [{ productId, qty, priceRupees? } | { name, priceRupees, qty, unit?, barcode? }],
+//   items: [{ productId, qty, pack?, priceRupees? } | { name, priceRupees, qty, unit?, barcode? }],
 //   customer?: { phone, name?, promoOptIn? }, discountRupees?, paymentMode?,
 //   paidRupees? (credit bills: what was paid now), paidMode?, note?,
 //   clientId? (the phone's id for this bill; sent again it returns the same bill), soldAt?
@@ -411,6 +459,7 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
   const products = new Map((await InventoryProduct.find({ businessId: bizId(req), _id: { $in: ids } }))
     .map((p) => [String(p._id), p]));
 
+  const kind = shopKindOf(req.business);
   const lines = b.items.map((l, i) => {
     const product = l?.productId ? products.get(String(l.productId)) : null;
     if (l?.productId && !product) {
@@ -419,13 +468,27 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
         throw bad(400, `Item ${i + 1} is no longer in the catalog — remove it and scan again`);
       }
     }
-    const unit = product?.unit || (['kg', 'g', 'l', 'ml', 'm'].includes(l?.unit) ? l.unit : 'pcs');
+    // A pack (2 trays of eggs) is counted in whole packs; each takes its size from stock.
+    const pack = product && l?.pack ? product.packs?.find((k) => k.name === l.pack) : null;
+    if (product && l?.pack && !pack) throw bad(400, `${product.name} has no pack called ${l.pack}`);
+    const unit = pack ? 'pcs' : product?.unit || (['kg', 'g', 'l', 'ml', 'm'].includes(l?.unit) ? l.unit : 'pcs');
     const qty = l?.qty;
     if (typeof qty !== 'number' || !Number.isFinite(qty) || qty <= 0 || qty > 100_000) throw bad(400, `Item ${i + 1}: enter a quantity above 0`);
     if (unit === 'pcs' && !Number.isInteger(qty)) throw bad(400, `Item ${i + 1}: quantity must be a whole number`);
     if (product) {
-      const pricePaise = l.priceRupees == null ? product.pricePaise : paise(l.priceRupees, `price for ${product.name}`);
-      return { productId: product._id, name: product.name, barcode: product.barcode, unit, qty: roundQty(qty), pricePaise, costPaise: product.costPaise ?? undefined };
+      const listPrice = pack ? pack.pricePaise : product.pricePaise;
+      const pricePaise = l.priceRupees == null ? listPrice : paise(l.priceRupees, `price for ${product.name}`);
+      const service = product.kind === 'service';
+      const costPaise = product.costPaise == null ? undefined : Math.round(product.costPaise * (pack ? pack.size : 1));
+      return {
+        productId: product._id, name: product.name, barcode: product.barcode, unit, qty: roundQty(qty), pricePaise, costPaise,
+        ...(pack ? { packName: pack.name, packSize: pack.size, baseUnit: product.unit || 'pcs' } : {}),
+        ...(service ? { service: true } : {}),
+        ...(lineDetail(kind, product) ? { detail: lineDetail(kind, product) } : {}),
+        ...(product.gstRate != null ? { gstRate: product.gstRate } : {}),
+        ...(product.hsn ? { hsn: product.hsn } : {}),
+        ...(product.mrpPaise ? { mrpPaise: Math.round(product.mrpPaise * (pack ? pack.size : 1)) } : {}),
+      };
     }
     const name = typeof l.name === 'string' ? l.name.trim() : '';
     if (!name) throw bad(400, `Item ${i + 1}: name is required`);
@@ -463,6 +526,7 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
       phone: cleanPhone(b.customer.phone),
       name: cleanName(b.customer.name),
       promoOptIn: typeof b.customer.promoOptIn === 'boolean' ? b.customer.promoOptIn : undefined,
+      priceLevel: b.customer.priceLevel === 'wholesale' || b.customer.priceLevel === 'retail' ? b.customer.priceLevel : undefined,
     });
   }
 
@@ -505,17 +569,41 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
   // Take the sold units out of stock, never below 0.
   const stockShort = [];
   const moves = [];
-  for (const line of bill.items) {
-    if (!line.productId) continue;
+  let batchLines = false;
+  for (const [idx, line] of bill.items.entries()) {
+    const units = stockUnits(line, line.qty);
+    if (!line.productId || !units) continue;
+    // Medicines: from the batch that expires first (or the strip the counter picked).
+    if (products.get(String(line.productId))?.tracksBatches) {
+      const prefer = typeof b.items[idx]?.batch === 'string' ? b.items[idx].batch : null;
+      const done = await changeBatches({ _id: line.productId, businessId: bizId(req) }, (batches) => takeUnits(batches, units, prefer));
+      if (!done) continue;
+      const { taken, short } = done.result;
+      bill.items[idx].batches = taken;
+      batchLines = true;
+      moves.push({
+        productId: line.productId, delta: -roundQty(units - short), after: done.product.stockQty, reason: 'sale', billId: bill._id, billNo: bill.billNo,
+        note: [line.packName && `${line.qty} × ${line.packName}`, taken.map((t) => `Batch ${t.batchNo}`).join(', ')].filter(Boolean).join(' · ') || undefined,
+      });
+      if (short > 0) stockShort.push({ productId: String(line.productId), name: line.name, sold: units, hadInStock: roundQty(units - short) });
+      continue;
+    }
     const after = await InventoryProduct.findOneAndUpdate(
       { _id: line.productId, businessId: bizId(req) },
-      [{ $set: { stockQty: { $round: [{ $max: [0, { $subtract: ['$stockQty', line.qty] }] }, 3] }, updatedAt: '$$NOW' } }],
+      [{ $set: { stockQty: { $round: [{ $max: [0, { $subtract: ['$stockQty', units] }] }, 3] }, updatedAt: '$$NOW' } }],
       { new: true },
     );
     if (!after) continue;
-    moves.push({ productId: line.productId, delta: -line.qty, after: after.stockQty, reason: 'sale', billId: bill._id, billNo: bill.billNo });
-    const before = products.get(String(line.productId))?.stockQty ?? 0;
-    if (before < line.qty) stockShort.push({ productId: String(line.productId), name: line.name, sold: line.qty, hadInStock: before });
+    moves.push({ productId: line.productId, delta: -units, after: after.stockQty, reason: 'sale', billId: bill._id, billNo: bill.billNo, ...(line.packName ? { note: `${line.qty} × ${line.packName}` } : {}) });
+    // Two lines of one product (loose eggs and a tray) share its stock: count what's left after each.
+    const prod = products.get(String(line.productId));
+    const before = prod?.stockQty ?? 0;
+    if (before < units) stockShort.push({ productId: String(line.productId), name: line.name, sold: units, hadInStock: before });
+    if (prod) prod.stockQty = Math.max(0, roundQty(before - units));
+  }
+  if (batchLines) {
+    bill.markModified('items');
+    await bill.save();
   }
   await logStock(req, moves);
 
@@ -571,14 +659,43 @@ billingRoutes.get('/bills', wrap(async (req, res) => {
 
   // Today's sales on the first page, for the header of the bill list.
   let today;
+  let unpaidCount;
   if (!cursor) {
-    const [sum] = await InventoryBill.aggregate([
+    // Split by how it was paid (cash / UPI / card / credit), for "Cash ₹500 · UPI ₹500".
+    const byMode = await InventoryBill.aggregate([
       { $match: { businessId: bizId(req), cancelledAt: null, soldAt: { $gte: startOfDay(new Date(), tz(req)) } } },
-      { $group: { _id: null, count: { $sum: 1 }, totalPaise: { $sum: { $subtract: ['$totalPaise', { $ifNull: ['$returnedPaise', 0] }] } } } },
+      { $group: { _id: '$paymentMode', count: { $sum: 1 }, totalPaise: { $sum: { $subtract: ['$totalPaise', { $ifNull: ['$returnedPaise', 0] }] } } } },
     ]);
-    today = { count: sum?.count ?? 0, totalPaise: sum?.totalPaise ?? 0 };
+    today = {
+      count: byMode.reduce((n, m) => n + m.count, 0),
+      totalPaise: byMode.reduce((n, m) => n + m.totalPaise, 0),
+      byMode: Object.fromEntries(byMode.map((m) => [m._id || 'other', m.totalPaise])),
+    };
+    // How many bills still have money owed (same rule as billDue), for the "Unpaid 3" filter.
+    const [due] = await InventoryBill.aggregate([
+      { $match: { businessId: bizId(req), paymentMode: 'credit', cancelledAt: null } },
+      {
+        $project: {
+          due: {
+            $subtract: [
+              { $subtract: ['$totalPaise', { $ifNull: ['$paidPaise', 0] }] },
+              {
+                $reduce: {
+                  input: { $ifNull: ['$returns', []] },
+                  initialValue: 0,
+                  in: { $add: ['$$value', { $cond: [{ $eq: ['$$this.refundMode', 'credit'] }, '$$this.refundPaise', 0] }] },
+                },
+              },
+            ],
+          },
+        },
+      },
+      { $match: { due: { $gt: 0 } } },
+      { $count: 'n' },
+    ]);
+    unpaidCount = due?.n ?? 0;
   }
-  res.json({ items: page.map(billListItem), nextCursor: hasMore ? encodeCursor(page[page.length - 1]) : null, today });
+  res.json({ items: page.map(billListItem), nextCursor: hasMore ? encodeCursor(page[page.length - 1]) : null, today, unpaidCount });
 }));
 
 const findBill = (req) => (validId(req.params.id) ? InventoryBill.findOne({ _id: req.params.id, businessId: bizId(req) }) : null);
@@ -627,8 +744,42 @@ billingRoutes.post('/bills/:id/customer', wrap(async (req, res) => {
   res.json({ bill: serializeBill(req, bill) });
 }));
 
-// Some items came back: { items: [{ line, qty }], refundMode: cash|upi|card|other|credit }.
-// Each line refunds its share of the bill after discount. Catalog items go back into stock.
+// Units of a bill line going back into stock (a return or a cancelled bill). Medicines go back
+// into the batches they were sold from; anything left over (sold before batches were kept)
+// goes into the batch that sells first. Returns the stock-history row.
+async function stockBack(req, bill, index, units, reason) {
+  const line = bill.items[index];
+  const filter = { _id: line.productId, businessId: bizId(req) };
+  const product = await InventoryProduct.findOne(filter).select('tracksBatches');
+  if (!product) return null;
+  if (product.tracksBatches) {
+    const parts = unitsToReturn(line.batches, units);
+    const placed = parts.reduce((s, x) => s + x.units, 0);
+    const done = await changeBatches(filter, (batches) => {
+      const rest = roundQty(units - placed);
+      if (rest > 0) {
+        const first = sellOrder(batches)[0];
+        parts.push({ batchNo: first?.batchNo ?? 'RETURNED', expiry: first?.expiry ?? null, units: rest });
+      }
+      putBack(batches, parts);
+    });
+    if (!done) return null;
+    return {
+      productId: product._id, delta: units, after: done.product.stockQty, reason, billId: bill._id, billNo: bill.billNo,
+      note: parts.map((x) => `Batch ${x.batchNo}`).join(', ') || undefined,
+    };
+  }
+  const after = await InventoryProduct.findOneAndUpdate(
+    filter,
+    [{ $set: { stockQty: { $round: [{ $add: ['$stockQty', units] }, 3] }, updatedAt: '$$NOW' } }],
+    { new: true },
+  );
+  return after ? { productId: after._id, delta: units, after: after.stockQty, reason, billId: bill._id, billNo: bill.billNo } : null;
+}
+
+// Some items came back: { items: [{ line, qty, damaged? }], refundMode: cash|upi|card|other|credit }.
+// Each line refunds its share of the bill after discount. Catalog items go back into stock,
+// unless damaged: those are thrown away (the stock history shows the return and the write-off).
 billingRoutes.post('/bills/:id/return', wrap(async (req, res) => {
   const bill = await findBill(req);
   if (!bill) return res.status(404).json({ error: 'Bill not found' });
@@ -648,7 +799,7 @@ billingRoutes.post('/bills/:id/return', wrap(async (req, res) => {
     const qty = roundQty(Number(a.qty));
     if (!(qty > 0) || qty > left) throw bad(400, `${line.name}: up to ${qtyLabel(left, line.unit)} can come back`);
     if ((line.unit || 'pcs') === 'pcs' && !Number.isInteger(qty)) throw bad(400, `${line.name}: whole numbers only`);
-    picked.push({ index: a.line, line, qty, amountPaise: Math.round((line.totalPaise / line.qty) * qty * ratio) });
+    picked.push({ index: a.line, line, qty, damaged: a.damaged === true, amountPaise: Math.round((line.totalPaise / line.qty) * qty * ratio) });
   }
   let refundPaise = picked.reduce((s, p) => s + p.amountPaise, 0);
   refundPaise = Math.min(refundPaise, bill.totalPaise - (bill.returnedPaise || 0));
@@ -656,19 +807,38 @@ billingRoutes.post('/bills/:id/return', wrap(async (req, res) => {
 
   for (const p of picked) bill.items[p.index].returnedQty = roundQty((p.line.returnedQty || 0) + p.qty);
   bill.markModified('items');
-  bill.returns.push({ items: picked.map((p) => ({ line: p.index, qty: p.qty, amountPaise: p.amountPaise })), refundPaise, refundMode, by: req.userId });
+  bill.returns.push({ items: picked.map((p) => ({ line: p.index, qty: p.qty, amountPaise: p.amountPaise, ...(p.damaged ? { damaged: true } : {}) })), refundPaise, refundMode, by: req.userId });
   bill.returnedPaise = (bill.returnedPaise || 0) + refundPaise;
   await bill.save();
 
   const moves = [];
+  let batchesChanged = false;
   for (const p of picked) {
-    if (!p.line.productId) continue;
-    const after = await InventoryProduct.findOneAndUpdate(
-      { _id: p.line.productId, businessId: bizId(req) },
-      [{ $set: { stockQty: { $round: [{ $add: ['$stockQty', p.qty] }, 3] }, updatedAt: '$$NOW' } }],
-      { new: true },
-    );
-    if (after) moves.push({ productId: after._id, delta: p.qty, after: after.stockQty, reason: 'return', billId: bill._id, billNo: bill.billNo });
+    if (!p.line.productId || p.line.service) continue;
+    if (p.damaged) {
+      // Thrown away: those units don't go back to a batch.
+      if (bill.items[p.index].batches?.length) {
+        unitsToReturn(bill.items[p.index].batches, stockUnits(p.line, p.qty));
+        batchesChanged = true;
+      }
+      const product = await InventoryProduct.findOne({ _id: p.line.productId, businessId: bizId(req) }).select('stockQty');
+      if (product) {
+        const stock = product.stockQty;
+        const units = stockUnits(p.line, p.qty);
+        moves.push(
+          { productId: product._id, delta: units, after: roundQty(stock + units), reason: 'return', billId: bill._id, billNo: bill.billNo },
+          { productId: product._id, delta: -units, after: stock, reason: 'correction', note: 'Damaged return · thrown away', billId: bill._id, billNo: bill.billNo },
+        );
+      }
+      continue;
+    }
+    const move = await stockBack(req, bill, p.index, stockUnits(p.line, p.qty), 'return');
+    if (move) moves.push(move);
+    if (bill.items[p.index].batches?.length) batchesChanged = true;
+  }
+  if (batchesChanged) {
+    bill.markModified('items');
+    await bill.save();
   }
   await logStock(req, moves);
   if (bill.customerId) {
@@ -692,15 +862,15 @@ billingRoutes.post('/bills/:id/cancel', wrap(async (req, res) => {
   );
   if (!bill) return res.status(400).json({ error: 'This bill is already cancelled' });
   const moves = [];
-  for (const line of bill.items) {
-    const back = roundQty(line.qty - (line.returnedQty || 0));
+  for (const [idx, line] of bill.items.entries()) {
+    const back = stockUnits(line, roundQty(line.qty - (line.returnedQty || 0)));
     if (!line.productId || back <= 0) continue;
-    const after = await InventoryProduct.findOneAndUpdate(
-      { _id: line.productId, businessId: bizId(req) },
-      [{ $set: { stockQty: { $round: [{ $add: ['$stockQty', back] }, 3] }, updatedAt: '$$NOW' } }],
-      { new: true },
-    );
-    if (after) moves.push({ productId: after._id, delta: back, after: after.stockQty, reason: 'cancel', billId: bill._id, billNo: bill.billNo });
+    const move = await stockBack(req, bill, idx, back, 'cancel');
+    if (move) moves.push(move);
+  }
+  if (bill.items.some((l) => l.batches?.length)) {
+    bill.markModified('items');
+    await bill.save();
   }
   await logStock(req, moves);
   if (bill.customerId) {
@@ -783,23 +953,41 @@ async function salesSummary(businessId, from, to) {
 billingRoutes.get('/dashboard', wrap(async (req, res) => {
   const start = startOfDay(new Date(), tz(req));
   const yStart = new Date(start.getTime() - DAY);
-  const [today, yesterday, owed, low, recent, settings] = await Promise.all([
+  const soonDate = new Date(Date.now() + 60 * DAY);
+  const [today, yesterday, owed, low, recent, settings, toPay, expiring] = await Promise.all([
     salesSummary(bizId(req), start, new Date(Date.now() + DAY)),
     salesSummary(bizId(req), yStart, start),
     InventoryCustomer.aggregate([
       { $match: { businessId: bizId(req), balancePaise: { $gt: 0 } } },
       { $group: { _id: null, paise: { $sum: '$balancePaise' }, count: { $sum: 1 } } },
     ]),
-    InventoryProduct.find({ businessId: bizId(req), $or: [{ stockQty: { $lte: 0 } }, { reorderLevel: { $gt: 0 }, $expr: { $lte: ['$stockQty', '$reorderLevel'] } }] })
-      .sort({ stockQty: 1 }).limit(5).select('name barcode pricePaise costPaise unit stockQty reorderLevel brand category imageUrl createdAt updatedAt'),
+    InventoryProduct.find({ businessId: bizId(req), kind: { $ne: 'service' }, $or: [{ stockQty: { $lte: 0 } }, { reorderLevel: { $gt: 0 }, $expr: { $lte: ['$stockQty', '$reorderLevel'] } }] })
+      .sort({ stockQty: 1 }).limit(5).select(LIST_SELECT),
     InventoryBill.find({ businessId: bizId(req) }).sort({ soldAt: -1, _id: -1 }).limit(3),
     shopSettings(req),
+    InventorySupplier.aggregate([
+      { $match: { businessId: bizId(req), balancePaise: { $gt: 0 } } },
+      { $group: { _id: null, paise: { $sum: '$balancePaise' }, count: { $sum: 1 } } },
+    ]),
+    // Batches with stock that are expired, or expire within 60 days.
+    InventoryProduct.aggregate([
+      { $match: { businessId: bizId(req), tracksBatches: true } },
+      { $unwind: '$batches' },
+      { $match: { 'batches.qty': { $gt: 0 }, 'batches.expiry': { $ne: null, $lte: soonDate } } },
+      { $group: { _id: { $lt: ['$batches.expiry', new Date()] }, count: { $sum: 1 } } },
+    ]),
   ]);
-  const lowCount = await InventoryProduct.countDocuments({ businessId: bizId(req), $or: [{ stockQty: { $lte: 0 } }, { reorderLevel: { $gt: 0 }, $expr: { $lte: ['$stockQty', '$reorderLevel'] } }] });
+  const lowCount = await InventoryProduct.countDocuments({ businessId: bizId(req), kind: { $ne: 'service' }, $or: [{ stockQty: { $lte: 0 } }, { reorderLevel: { $gt: 0 }, $expr: { $lte: ['$stockQty', '$reorderLevel'] } }] });
   res.json({
     today,
     yesterdaySalesPaise: yesterday.salesPaise,
     toCollect: settings.creditEnabled || owed[0] ? { paise: owed[0]?.paise ?? 0, count: owed[0]?.count ?? 0 } : null,
+    // What the shop owes its suppliers
+    toPay: toPay[0] ? { paise: toPay[0].paise, count: toPay[0].count } : null,
+    // Medicines: batches past expiry, and expiring in the next 60 days
+    expiry: settings.batchesEnabled || expiring.length
+      ? { expired: expiring.find((x) => x._id === true)?.count ?? 0, soon: expiring.find((x) => x._id === false)?.count ?? 0 }
+      : null,
     lowStock: { count: lowCount, items: low.map(serializeListItem) },
     recentBills: recent.map(billListItem),
   });
@@ -836,8 +1024,8 @@ billingRoutes.get('/reports', wrap(async (req, res) => {
       { $project: {
         key: { $ifNull: [{ $toString: '$items.productId' }, '$items.name'] },
         name: '$items.name',
-        unit: '$items.unit',
-        qty: { $subtract: ['$items.qty', { $ifNull: ['$items.returnedQty', 0] }] },
+        unit: { $ifNull: ['$items.baseUnit', '$items.unit'] }, // packs are counted in the product's own unit
+        qty: { $multiply: [{ $subtract: ['$items.qty', { $ifNull: ['$items.returnedQty', 0] }] }, { $ifNull: ['$items.packSize', 1] }] },
         paise: { $multiply: [{ $cond: [{ $gt: ['$items.qty', 0] }, { $divide: ['$items.totalPaise', '$items.qty'] }, 0] }, { $subtract: ['$items.qty', { $ifNull: ['$items.returnedQty', 0] }] }, '$ratio'] },
         cost: { $cond: [{ $ne: [{ $ifNull: ['$items.costPaise', null] }, null] }, { $multiply: ['$items.costPaise', { $subtract: ['$items.qty', { $ifNull: ['$items.returnedQty', 0] }] }] }, null] },
       } },
@@ -899,7 +1087,7 @@ billingRoutes.get('/reports/bills.csv', wrap(async (req, res) => {
     rows = [['Bill no', 'Date', 'Item', 'Barcode', 'Qty', 'Unit', 'Price', 'Amount', 'Returned qty', 'Cost price', 'Status']];
     for (const b of bills) {
       for (const l of b.items) {
-        rows.push([b.billNo || b.number, date(b.soldAt || b.createdAt), l.name, l.barcode, l.qty, l.unit || 'pcs', amt(l.pricePaise), amt(l.totalPaise), l.returnedQty || 0, l.costPaise != null ? amt(l.costPaise) : '', b.cancelledAt ? 'Cancelled' : 'OK']);
+        rows.push([b.billNo || b.number, date(b.soldAt || b.createdAt), l.packName ? `${l.name} (${l.packName} of ${l.packSize})` : l.name, l.barcode, l.qty, l.packName || l.unit || 'pcs', amt(l.pricePaise), amt(l.totalPaise), l.returnedQty || 0, l.costPaise != null ? amt(l.costPaise) : '', b.cancelledAt ? 'Cancelled' : 'OK']);
       }
     }
   } else {
@@ -934,7 +1122,7 @@ billingRoutes.get('/sync', wrap(async (req, res) => {
   const LIMIT = 20_000;
   const [products, customers, gone, settings] = await Promise.all([
     InventoryProduct.find({ businessId: bizId(req), ...changed }).limit(LIMIT)
-      .select('name barcode pricePaise costPaise unit stockQty reorderLevel brand category imageUrl createdAt updatedAt').lean(),
+      .select(LIST_SELECT).lean(),
     InventoryCustomer.find({ businessId: bizId(req), ...changed }).limit(LIMIT).lean(),
     since ? InventoryTombstone.find({ businessId: bizId(req), at: { $gt: new Date(since.getTime() - 2000) } }).lean() : [],
     shopSettings(req),
@@ -1096,7 +1284,7 @@ const page = (title, body) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${e(title)}</title><style>${BILL_CSS}</style></head><body><main>${body}</main></body></html>`;
 
-billPages.get('/bill/:token', wrap(async (req, res) => {
+billPages.get(['/bill/:token', '/api/bill/:token'], wrap(async (req, res) => {
   const token = String(req.params.token);
   const bill = /^[\w-]{10,40}$/.test(token) ? await InventoryBill.findOne({ shareToken: token }) : null;
   const biz = bill && await Business.findById(bill.businessId);
@@ -1105,36 +1293,57 @@ billPages.get('/bill/:token', wrap(async (req, res) => {
     return res.status(404).type('html').send(page('Bill not available', '<div class="slip"><h1>Bill not available</h1><p class="muted">This bill link isn\'t active any more.</p></div>'));
   }
   const settings = await InventoryShop.findOne({ businessId: biz._id }).lean() || {};
-  const zone = biz.timezone || 'Asia/Kolkata';
-  const address = settings.address || biz.storePage?.address;
-  const contact = settings.phone || biz.storePage?.phone || biz.storePage?.whatsapp;
-  const rows = bill.items.map((l) => `<tr><td>${e(l.name)}<div class="muted">${e(qtyLabel(l.qty, l.unit))} × ${e(rupees(l.pricePaise))}${l.returnedQty ? ` · ${e(qtyLabel(l.returnedQty, l.unit))} returned` : ''}</div></td><td class="r">${e(rupees(l.totalPaise))}</td></tr>`).join('');
-  const discount = bill.discountPaise > 0
-    ? `<tr class="sum"><td>Subtotal</td><td class="r">${e(rupees(bill.subtotalPaise))}</td></tr><tr class="sum"><td>Discount</td><td class="r">−${e(rupees(bill.discountPaise))}</td></tr>`
-    : '';
   const due = billDue(bill);
-  const after = [
-    bill.returnedPaise > 0 ? `<tr class="sum"><td>Returned</td><td class="r">−${e(rupees(bill.returnedPaise))}</td></tr>` : '',
-    bill.paymentMode === 'credit' && bill.paidPaise > 0 ? `<tr class="sum"><td>Paid</td><td class="r">${e(rupees(bill.paidPaise))}</td></tr>` : '',
-    due > 0 ? `<tr class="sum due"><td>To pay</td><td class="r">${e(rupees(due))}</td></tr>` : '',
-  ].join('');
-  const upi = due > 0 ? upiLink({ upiId: settings.upiId, payee: biz.name, amountPaise: due, note: `Bill ${bill.billNo || bill.number}` }) : null;
-  const number = bill.billNo || bill.number;
-  res.type('html').send(page(`Bill ${number} · ${biz.name}`, `<div class="slip">
-  <h1>${e(biz.name)}</h1>
-  ${address ? `<p class="muted">${e(address)}</p>` : ''}
-  ${contact ? `<p class="muted">Phone ${e(contact)}</p>` : ''}
-  <div class="meta"><span><strong>Bill ${e(number)}</strong>${bill.customerName ? `<br><span class="muted">${e(bill.customerName)}</span>` : ''}</span><span class="r muted">${e(billDate(bill.soldAt || bill.createdAt, zone))}<br>${e(paymentLabel(bill.paymentMode))}</span></div>
-  <table><thead><tr><th>Item</th><th class="r">Amount</th></tr></thead><tbody>${rows}
-  ${discount}
-  <tr class="total"><td>Total</td><td class="r">${e(rupees(bill.totalPaise))}</td></tr>${after}</tbody></table>
-  ${upi ? `<a class="pay" href="${e(upi)}">Pay ${e(rupees(due))} by UPI</a>` : ''}
-  ${bill.cancelledAt ? '<p class="void">This bill was cancelled</p>' : ''}
-</div><footer>${e(settings.billFooter || `Thank you for shopping with ${biz.name}`)}</footer>`).replace('<title>', '<meta name="robots" content="noindex" /><title>'));
+  const number = String(bill.billNo || bill.number);
+  const upi = due > 0 ? upiLink({ upiId: settings.upiId, payee: biz.name, amountPaise: due, note: `Bill ${number}` }) : null;
+  const by = bill.createdBy ? await User.findById(bill.createdBy).select('name').lean() : null;
+  res.type('html').send(invoiceHtml(
+    {
+      name: biz.name,
+      address: settings.address || biz.storePage?.address,
+      phone: settings.phone || biz.storePage?.phone || biz.storePage?.whatsapp,
+      gstin: settings.gstin,
+      licenceNo: settings.licenceNo,
+      footer: settings.billFooter,
+    },
+    {
+      billNo: number,
+      soldAt: bill.soldAt || bill.createdAt,
+      timeZone: biz.timezone || 'Asia/Kolkata',
+      byName: by?.name?.split(' ')[0] || null,
+      customerName: bill.customerName,
+      customerPhone: bill.customerPhone ? prettyPhone(bill.customerPhone) : null,
+      items: bill.items.map((l) => ({
+        name: l.name,
+        detail: l.detail,
+        extra: l.batches?.length ? lineBatchLabel(l) : '',
+        qty: l.qty,
+        qtyLabel: l.packName ? `${l.qty} ${l.packName}` : l.unit && l.unit !== 'pcs' ? `${l.qty} ${l.unit}` : String(l.qty),
+        unitLabel: l.unit && l.unit !== 'pcs' && !l.packName ? l.unit : null,
+        pricePaise: l.pricePaise,
+        totalPaise: l.totalPaise,
+        returnedQty: l.returnedQty || 0,
+        returnedLabel: l.returnedQty ? lineQtyLabel(l, l.returnedQty) : null,
+        gstRate: l.gstRate,
+        hsn: l.hsn,
+        mrpPaise: l.mrpPaise,
+      })),
+      subtotalPaise: bill.subtotalPaise,
+      discountPaise: bill.discountPaise,
+      totalPaise: bill.totalPaise,
+      returnedPaise: bill.returnedPaise || 0,
+      paidPaise: bill.paidPaise ?? bill.totalPaise,
+      duePaise: due,
+      paymentMode: bill.paymentMode,
+      paymentLabel: paymentLabel(bill.paymentMode),
+      cancelled: !!bill.cancelledAt,
+    },
+    { paper: 'screen', payUrl: upi, payLabel: `Pay ${rupees(due)} by UPI` },
+  ));
 }));
 
 // The Play Store needs a privacy policy and a way to ask for deletion, both at a public URL.
-billPages.get('/qevion/privacy', (req, res) => {
+billPages.get(['/qevion/privacy', '/api/qevion/privacy'], (req, res) => {
   res.set('Cache-Control', 'public, max-age=3600').type('html').send(page('QEVION privacy policy', `<div class="slip">
 <h1>QEVION privacy policy</h1>
 <p class="muted">QEVION is the stock and billing app of Quivom. Last updated 15 December 2026.</p>
@@ -1151,13 +1360,13 @@ billPages.get('/qevion/privacy', (req, res) => {
 <h2>Where it is stored</h2>
 <p>On Quivom's servers in a managed database, over encrypted connections. A copy is kept on your phone so billing works without internet.</p>
 <h2>Deleting your data</h2>
-<p>In the app: More → Delete my account. Or see <a href="/qevion/delete-account">how to delete your account</a>. We delete it within 7 days.</p>
+<p>In the app: More → Delete my account. Or see <a href="delete-account">how to delete your account</a>. We delete it within 7 days.</p>
 <h2>Contact</h2>
 <p>Quivom support, on WhatsApp from the app's Help.</p>
 </div>`));
 });
 
-billPages.get('/qevion/delete-account', (req, res) => {
+billPages.get(['/qevion/delete-account', '/api/qevion/delete-account'], (req, res) => {
   res.set('Cache-Control', 'public, max-age=3600').type('html').send(page('Delete your QEVION account', `<div class="slip">
 <h1>Delete your QEVION account</h1>
 <p>Open QEVION, go to <strong>More → Delete my account</strong> and confirm. Or message Quivom support on WhatsApp from the app's Help with your registered phone number.</p>
