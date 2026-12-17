@@ -38,6 +38,35 @@ const ADDONS = [
   ['productQr', 'Product QR (ELQIVO app)', 'Products with photos and a certificate QR per product, made in the ELQIVO phone app with the owner’s usual login.'],
   ['shopInventory', 'Shop inventory (QEVION app)', 'Scan barcodes to add products with ₹ prices, photos and stock counts, in the QEVION phone app with the owner’s usual login.'],
 ];
+// QEVION: the kind of shop. The app's words, fields and screens follow it (server: addons/shopKinds.js).
+const SHOP_KINDS = [
+  ['general', 'General / Kirana store'],
+  ['medical', 'Medical store / Pharmacy'],
+  ['electrical', 'Electrical & hardware'],
+  ['textile', 'Cloth & garments'],
+  ['eggs', 'Eggs & poultry'],
+  ['motorparts', 'Motor & spare parts'],
+];
+const SHOP_KIND_HINT = {
+  general: 'Plain products, MRP and stock.',
+  medical: 'Batches and expiry, drug licence on bills, expiring-stock list.',
+  electrical: 'Contractor prices, labour/service items, boxes and coils.',
+  textile: 'Sizes and colours, sell by metre, cloth wording.',
+  eggs: 'Trays and pieces, daily rates, wholesale buyers.',
+  motorparts: 'Part numbers, mechanic prices, labour charges.',
+};
+function ShopKindField({ value, onChange }) {
+  return (
+    <label className="field" style={{ marginTop: 10 }}>
+      <span className="input-label">Shop kind (QEVION app)</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        {SHOP_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+      </select>
+      <span className="field-hint">The app’s screens and words fit this shop: {SHOP_KIND_HINT[value]}</span>
+    </label>
+  );
+}
+
 const ADDON_SHORT = { storeQr: 'Store QR', productQr: 'Product QR', shopInventory: 'Inventory' };
 const ADDON_HINT = {
   storeQr: 'One shop QR for reviews, socials, WhatsApp and directions.',
@@ -451,6 +480,7 @@ const formOf = (b) => ({
   ownerName: b.owner?.name || '',
   ownerPhone: b.owner?.phone || '',
   addons: Object.fromEntries(ADDONS.map(([k]) => [k, !!b.addons?.[k]])),
+  shopKind: b.shopKind || 'general',
   note: b.adminNote || '',
 });
 const sameForm = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -497,6 +527,7 @@ function EditBusiness({ id, onBack, notify }) {
       const basics = {};
       if (form.name.trim() !== base.name) basics.name = form.name.trim();
       if (form.type !== base.type) basics.type = form.type;
+      if (form.shopKind !== base.shopKind) basics.shopKind = form.shopKind;
       if (b.owner && form.ownerName.trim() !== base.ownerName) basics.ownerName = form.ownerName.trim();
       if (b.owner && form.ownerPhone.replace(/\D/g, '') !== base.ownerPhone) basics.ownerPhone = form.ownerPhone.replace(/\D/g, '');
       if (Object.keys(basics).length) await api(`/admin/businesses/${id}`, { method: 'PATCH', body: basics });
@@ -616,6 +647,9 @@ function EditBusiness({ id, onBack, notify }) {
               </button>
             </div>
           ))}
+          {form.addons.shopInventory && (
+            <ShopKindField value={form.shopKind} onChange={(v) => { setTouched(true); setForm({ ...form, shopKind: v }); }} />
+          )}
         </section>
 
         <section className="analytics-card admin-edit-card">
@@ -1266,7 +1300,7 @@ function Owners() {
 // The only way an owner gets an account: made here with their first business, then the
 // phone + temporary password are sent to them (they must change it at first login).
 function NewAccountDialog({ onClose, onCreated }) {
-  const [f, setF] = useState({ name: '', phone: '', businessName: '', type: 'shop', addons: {} });
+  const [f, setF] = useState({ name: '', phone: '', businessName: '', type: 'shop', addons: {}, shopKind: 'general' });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const create = useMutation({ mutationFn: () => api('/admin/owners', { method: 'POST', body: f }), onSuccess: onCreated });
   return (
@@ -1294,6 +1328,7 @@ function NewAccountDialog({ onClose, onCreated }) {
               <input type="checkbox" checked={!!f.addons[key]} onChange={(e) => setF({ ...f, addons: { ...f.addons, [key]: e.target.checked } })} /> {label}
             </label>
           ))}
+          {f.addons.shopInventory && <ShopKindField value={f.shopKind} onChange={(v) => setF({ ...f, shopKind: v })} />}
           {create.error && <p className="error" role="alert">{create.error.message}</p>}
           <div className="expense-form-actions">
             <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>

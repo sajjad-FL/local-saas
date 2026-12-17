@@ -49,6 +49,20 @@ export const billNoFor = (fy, n) => (fy && fy !== 'legacy' ? `${fy}/${String(n).
 
 const UNIT_LABEL = { pcs: '', kg: ' kg', g: ' g', l: ' L', ml: ' ml', m: ' m' };
 export const qtyLabel = (qty, unit = 'pcs') => `${Number(qty).toLocaleString('en-IN', { maximumFractionDigits: 3 })}${UNIT_LABEL[unit] ?? ''}`;
+// A bill line's quantity: "2 kg", or for packs "2 × Tray of 30".
+export const lineQtyLabel = (l, qty = l.qty) => (l.packName
+  ? `${qtyLabel(qty)} × ${l.packName}${/\d/.test(l.packName) ? '' : ` of ${qtyLabel(l.packSize, l.baseUnit || 'pcs')}`}`
+  : qtyLabel(qty, l.unit));
+
+// Medicines: "Batch B123 · Exp 03/27" for each batch a line was sold from.
+export const expiryLabel = (d) => {
+  if (!d) return '';
+  const t = new Date(d);
+  return `${String(t.getUTCMonth() + 1).padStart(2, '0')}/${String(t.getUTCFullYear()).slice(2)}`;
+};
+export const lineBatchLabel = (l) => (l.batches || [])
+  .map((b) => `Batch ${b.batchNo}${b.expiry ? ` · Exp ${expiryLabel(b.expiry)}` : ''}`)
+  .join(', ');
 
 // What is still owed on a bill: total, less paid at the counter, less returns taken off the account.
 export function billDue(bill) {
@@ -77,7 +91,7 @@ export function billMessage({ shopName, bill, url, timeZone }) {
     `*${shopName}*`,
     `Bill ${number} · ${billDate(bill.soldAt || bill.createdAt, timeZone)}`,
     '',
-    ...shown.map((l) => `${l.name} × ${qtyLabel(l.qty, l.unit)} = ${rupees(l.totalPaise)}`),
+    ...shown.map((l) => `${l.name}${l.detail ? ` (${l.detail})` : ''} × ${lineQtyLabel(l)} = ${rupees(l.totalPaise)}${l.batches?.length ? `\n   _${lineBatchLabel(l)}_` : ''}`),
   ];
   if (shown.length < items.length) lines.push(`…and ${items.length - shown.length} more items${url ? ' (see the link)' : ''}`);
   lines.push('');

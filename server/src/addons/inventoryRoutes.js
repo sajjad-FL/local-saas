@@ -3,12 +3,14 @@
 // access levels, pause and view-only mode all apply. Products belong to the business.
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { InventoryProduct, InventoryStockMove, InventoryTombstone, UNITS } from './models.js';
-import { escapeRegex, listItem, logStock, roundQty } from './stock.js';
+import { InventoryProduct, InventoryStockMove, InventoryTombstone, GST_RATES, MAX_PACKS, PRODUCT_KINDS, UNITS } from './models.js';
+import { GOODS, LIST_SELECT, escapeRegex, listItem, logStock, roundQty, sellFields } from './stock.js';
 import { barcodeVariants, lookupPublicBarcode, normalizeBarcode } from './barcode.js';
 import { createPresignedUpload, deleteStoredPhotos, finalizeStoredPhoto, publicUrlFor } from './r2.js';
 import { bad, requireAddon, wrap } from './common.js';
 import { billingRoutes } from './billingRoutes.js';
+import { addBatch, changeBatches, cleanBatchNo, isExpired, parseExpiry, sellOrder, takeUnits } from './batches.js';
+import { cleanMode, findOrCreateSupplier, recordSupplierBill, recordSupplierReturn, rupeesToPaise as supplierPaise, serializeSupplier, supplierRoutes } from './supplierRoutes.js';
 
 const PROJECT = 'qevion'; // this add-on's R2 bucket (see r2.js)
 const MAX_PAISE = 1_000_000_000; // ₹1 crore
@@ -36,9 +38,41 @@ export function serializeInventoryProduct(p) {
     color: p.color ?? null,
     notes: p.notes ?? null,
     imageUrl: p.imageUrl ?? null,
+    ...sellFields(p),
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
   };
+}
+
+// Rupees from the phone to paise; null/'' clears an optional price.
+function rupeesToPaise(value, field, { optional = false } = {}) {
+  if (optional && (value === null || value === '')) return null;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw bad(400, `Enter a valid ${field} in ₹`);
+  const p = Math.round(value * 100);
+  if (p > MAX_PAISE) throw bad(400, `${field} must be ₹1 crore or less`);
+  return p;
+}
+
+// [{ name, size, priceRupees, wholesaleRupees? }]: up to 6 ways to sell more than one at a time.
+function parsePacks(list, unit) {
+  if (list === null) return [];
+  if (!Array.isArray(list)) throw bad(400, 'packs must be a list');
+  if (list.length > MAX_PACKS) throw bad(400, `Up to ${MAX_PACKS} pack sizes`);
+  const seen = new Set();
+  return list.map((k, i) => {
+    const name = typeof k?.name === 'string' ? k.name.trim() : '';
+    if (!name) throw bad(400, `Pack ${i + 1}: give it a name, like Tray or Box`);
+    if (name.length > 40) throw bad(400, `Pack ${i + 1}: name is too long`);
+    if (seen.has(name.toLowerCase())) throw bad(400, `Two packs are called ${name}`);
+    seen.add(name.toLowerCase());
+    const size = checkQty(k.size, unit, `${name}: how many in one`, { allowZero: false });
+    return {
+      name,
+      size,
+      pricePaise: rupeesToPaise(k.priceRupees, `${name} price`),
+      ...(k.wholesaleRupees != null && k.wholesaleRupees !== '' ? { wholesalePricePaise: rupeesToPaise(k.wholesaleRupees, `${name} wholesale price`) } : {}),
+    };
+  });
 }
 
 function checkQty(qty, unit, field, { allowZero = true } = {}) {
@@ -128,6 +162,35 @@ async function productFields(req, partial) {
   }
   const notes = optText(b.notes, 'notes', 2000);
   if (notes !== undefined) out.notes = notes;
+  if (b.gstRate !== undefined) {
+    if (b.gstRate !== null && !GST_RATES.includes(b.gstRate)) throw bad(400, `GST rate must be one of ${GST_RATES.join(', ')}%`);
+    out.gstRate = b.gstRate;
+  }
+  if (b.hsn !== undefined) {
+    const hsn = String(b.hsn ?? '').replace(/\s/g, '');
+    if (hsn && !/^\d{4,8}$/.test(hsn)) throw bad(400, 'HSN code is 4 to 8 digits');
+    out.hsn = hsn || null;
+  }
+  if (b.mrpRupees !== undefined) out.mrpPaise = rupeesToPaise(b.mrpRupees, 'MRP', { optional: true });
+  if (b.wholesaleRupees !== undefined) out.wholesalePricePaise = rupeesToPaise(b.wholesaleRupees, 'wholesale price', { optional: true });
+  if (b.packs !== undefined) out.packs = parsePacks(b.packs, unit);
+  if (b.kind !== undefined) {
+    if (!PRODUCT_KINDS.includes(b.kind)) throw bad(400, `kind must be ${PRODUCT_KINDS.join(' or ')}`);
+    out.kind = b.kind;
+  }
+  if (b.favorite !== undefined) {
+    if (typeof b.favorite !== 'boolean') throw bad(400, 'favorite must be true or false');
+    out.favorite = b.favorite;
+  }
+  if (b.tracksBatches !== undefined) {
+    if (typeof b.tracksBatches !== 'boolean') throw bad(400, 'tracksBatches must be true or false');
+    out.tracksBatches = b.tracksBatches;
+  }
+  // A service has no stock: keep the count at 0 so it never shows as out or low.
+  if ((out.kind ?? (partial ? req.productKind : 'goods')) === 'service') {
+    out.stockQty = 0;
+    out.reorderLevel = 0;
+  }
   const imageUrl = await resolveImage(req, b);
   if (imageUrl !== undefined) out.imageUrl = imageUrl;
   return out;
@@ -174,15 +237,17 @@ inventoryRoutes.get('/products', wrap(async (req, res) => {
     const digits = q.replace(/\D/g, '');
     and.push({ $or: [{ name: rx }, { brand: rx }, { sku: rx }, { category: rx }, ...(digits.length >= 4 ? [{ barcode: { $regex: digits } }] : [])] });
   }
-  if (req.query.filter === 'out') and.push({ stockQty: { $lte: 0 } });
-  else if (req.query.filter === 'low') and.push({ reorderLevel: { $gt: 0 } }, { $expr: { $lte: ['$stockQty', '$reorderLevel'] } });
+  if (req.query.filter === 'out') and.push(GOODS, { stockQty: { $lte: 0 } });
+  else if (req.query.filter === 'low') and.push(GOODS, { reorderLevel: { $gt: 0 } }, { $expr: { $lte: ['$stockQty', '$reorderLevel'] } });
+  else if (req.query.filter === 'favorite') and.push({ favorite: true });
+  else if (req.query.filter === 'service') and.push({ kind: 'service' });
   if (req.query.category) and.push({ category: String(req.query.category) });
   if (cursor) and.push({ $or: [{ createdAt: { $lt: cursor.createdAt } }, { createdAt: cursor.createdAt, _id: { $lt: cursor.id } }] });
 
   const rows = await InventoryProduct.find({ $and: and })
     .sort({ createdAt: -1, _id: -1 })
     .limit(limit + 1)
-    .select('name barcode pricePaise costPaise unit stockQty reorderLevel brand category imageUrl createdAt updatedAt');
+    .select(LIST_SELECT);
 
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
@@ -197,8 +262,10 @@ inventoryRoutes.get('/products-summary', wrap(async (req, res) => {
     { $group: {
       _id: null,
       all: { $sum: 1 },
-      out: { $sum: { $cond: [{ $lte: ['$stockQty', 0] }, 1, 0] } },
-      low: { $sum: { $cond: [{ $and: [{ $gt: ['$reorderLevel', 0] }, { $lte: ['$stockQty', '$reorderLevel'] }] }, 1, 0] } },
+      out: { $sum: { $cond: [{ $and: [{ $ne: ['$kind', 'service'] }, { $lte: ['$stockQty', 0] }] }, 1, 0] } },
+      low: { $sum: { $cond: [{ $and: [{ $ne: ['$kind', 'service'] }, { $gt: ['$reorderLevel', 0] }, { $lte: ['$stockQty', '$reorderLevel'] }] }, 1, 0] } },
+      favorite: { $sum: { $cond: ['$favorite', 1, 0] } },
+      service: { $sum: { $cond: [{ $eq: ['$kind', 'service'] }, 1, 0] } },
       stockValuePaise: { $sum: { $multiply: ['$stockQty', { $ifNull: ['$costPaise', '$pricePaise'] }] } },
       categories: { $addToSet: '$category' },
     } },
@@ -207,6 +274,8 @@ inventoryRoutes.get('/products-summary', wrap(async (req, res) => {
     all: row?.all ?? 0,
     low: row?.low ?? 0,
     out: row?.out ?? 0,
+    favorite: row?.favorite ?? 0,
+    service: row?.service ?? 0,
     stockValuePaise: Math.round(row?.stockValuePaise ?? 0),
     categories: (row?.categories ?? []).filter(Boolean).sort((a, b) => a.localeCompare(b)),
   });
@@ -214,6 +283,19 @@ inventoryRoutes.get('/products-summary', wrap(async (req, res) => {
 
 inventoryRoutes.post('/products', wrap(async (req, res) => {
   const fields = await productFields(req, false);
+  // A medicine's opening stock goes into its first batch: { batch: { batchNo, expiry, mrpRupees? } }.
+  if (fields.tracksBatches && fields.kind !== 'service' && fields.stockQty > 0) {
+    const ob = req.body?.batch ?? {};
+    fields.batches = [{
+      batchNo: ob.batchNo ? cleanBatchNo(ob.batchNo) : 'OPENING',
+      expiry: parseExpiry(ob.expiry, { required: !!ob.batchNo }),
+      qty: fields.stockQty,
+      mrpPaise: ob.mrpRupees != null && ob.mrpRupees !== '' ? rupeesToPaise(ob.mrpRupees, 'MRP') : undefined,
+      costPaise: fields.costPaise ?? undefined,
+      receivedAt: new Date(),
+    }];
+  }
+  if (fields.kind === 'service') fields.tracksBatches = false;
   try {
     const product = await InventoryProduct.create({ ...fields, businessId: bizId(req), createdBy: req.userId });
     await logStock(req, [{ productId: product._id, delta: product.stockQty, after: product.stockQty, reason: 'opening' }]);
@@ -242,9 +324,27 @@ inventoryRoutes.patch('/products/:id', wrap(async (req, res) => {
   const product = await findMine(req);
   if (!product) return res.status(404).json({ error: 'Product not found' });
   req.productUnit = product.unit;
+  req.productKind = product.kind || 'goods';
   const fields = await productFields(req, true);
   const oldImage = product.imageUrl;
   const oldStock = product.stockQty;
+  const tracks = fields.tracksBatches ?? product.tracksBatches;
+  if (tracks && product.tracksBatches && fields.stockQty !== undefined && fields.stockQty !== product.stockQty) {
+    throw bad(400, 'This product keeps stock by batch: change it on Stock in or on the batch');
+  }
+  if (fields.tracksBatches === true && !product.tracksBatches) {
+    // Turned on: today's stock becomes one batch to fill in later.
+    const qty = fields.stockQty ?? product.stockQty;
+    fields.batches = qty > 0 ? [{ batchNo: 'OPENING', expiry: null, qty, costPaise: product.costPaise ?? undefined, receivedAt: new Date() }] : [];
+    fields.batchRev = (product.batchRev ?? 0) + 1;
+  } else if (fields.tracksBatches === false && product.tracksBatches) {
+    fields.batches = [];
+    fields.batchRev = (product.batchRev ?? 0) + 1;
+  }
+  if ((fields.kind ?? product.kind) === 'service') {
+    fields.tracksBatches = false;
+    fields.batches = [];
+  }
   product.set(fields);
   try {
     await product.save();
@@ -277,9 +377,45 @@ inventoryRoutes.post('/products/:id/stock', wrap(async (req, res) => {
   const reason = req.body?.reason === 'stock_in' ? 'stock_in' : 'correction';
   const note = optText(req.body?.note, 'note') ?? undefined;
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Product not found' });
-  const current = await InventoryProduct.findOne({ _id: req.params.id, businessId: bizId(req) }, 'unit');
+  const current = await InventoryProduct.findOne({ _id: req.params.id, businessId: bizId(req) }, 'unit kind tracksBatches');
   if (!current) return res.status(404).json({ error: 'Product not found' });
+  if (current.kind === 'service') return res.status(400).json({ error: 'A service has no stock to change' });
   if (current.unit === 'pcs' && !Number.isInteger(delta)) return res.status(400).json({ error: 'This product is counted in pieces: use a whole number' });
+  if (current.tracksBatches) {
+    // By batch: { delta, batchNo, expiry? (a new batch), reason?: correction | expired | supplier_return, note? }
+    const batchNo = cleanBatchNo(req.body?.batchNo);
+    const why = ['expired', 'supplier_return'].includes(req.body?.reason) ? req.body.reason : reason;
+    const expiry = parseExpiry(req.body?.expiry);
+    const done = await changeBatches({ _id: current._id, businessId: bizId(req) }, (batches) => {
+      const b = batches.find((x) => x.batchNo.toUpperCase() === batchNo);
+      if (!b) {
+        if (delta < 0) throw bad(404, `No batch ${batchNo} in stock`);
+        if (!expiry) throw bad(400, `Batch ${batchNo} is new: enter its expiry`);
+        addBatch(batches, { batchNo, expiry, qty: delta });
+        return;
+      }
+      if (b.qty + delta < 0) throw bad(400, `Batch ${batchNo} has only ${b.qty}`);
+      b.qty = roundQty(b.qty + delta);
+      if (expiry) b.expiry = expiry;
+    });
+    // Sent back to the supplier: { supplier, creditRupees } takes the credit off what's owed them.
+    let supplierOut = null;
+    let supplierName = null;
+    if (why === 'supplier_return' && delta < 0 && req.body?.supplier) {
+      const credit = req.body.creditRupees != null && req.body.creditRupees !== '' ? supplierPaise(req.body.creditRupees, 'credit') : 0;
+      const found = await findOrCreateSupplier(req, req.body.supplier);
+      supplierName = found.name;
+      supplierOut = serializeSupplier(await recordSupplierReturn(req, found, {
+        amountPaise: credit, units: -delta, note: `${done.product.name} · Batch ${batchNo}`,
+      }));
+    }
+    const label = why === 'expired' ? 'Expired' : why === 'supplier_return' ? `Returned to ${supplierName ?? 'supplier'}` : null;
+    await logStock(req, [{
+      productId: done.product._id, delta: roundQty(delta), after: done.product.stockQty, reason: why,
+      note: [label, `Batch ${batchNo}`, note].filter(Boolean).join(' · '),
+    }]);
+    return res.json({ product: serializeInventoryProduct(done.product), supplier: supplierOut });
+  }
   const product = await InventoryProduct.findOneAndUpdate(
     { _id: req.params.id, businessId: bizId(req), stockQty: { $gte: -delta } },
     [{ $set: { stockQty: { $round: [{ $add: ['$stockQty', delta] }, 3] }, updatedAt: '$$NOW' } }],
@@ -300,21 +436,51 @@ inventoryRoutes.post('/stock-in', wrap(async (req, res) => {
   const note = [supplier, supplierBill && `bill ${supplierBill}`].filter(Boolean).join(' · ') || undefined;
   const ids = items.map((i) => i?.productId).filter((id) => mongoose.isValidObjectId(id));
   if (ids.length !== items.length) throw bad(400, 'Every item needs a product');
-  const products = await InventoryProduct.find({ _id: { $in: ids }, businessId: bizId(req) }, 'unit');
-  const unitOf = new Map(products.map((p) => [String(p._id), p.unit]));
+  const products = await InventoryProduct.find({ _id: { $in: ids }, businessId: bizId(req) }, 'name unit kind tracksBatches');
+  const service = products.find((p) => p.kind === 'service');
+  if (service) throw bad(400, `${service.name} is a service: it has no stock`);
+  const byId = new Map(products.map((p) => [String(p._id), p]));
   const plan = items.map((i) => {
-    const unit = unitOf.get(String(i.productId));
-    if (!unit) throw bad(404, 'A product in this list was deleted');
+    const product = byId.get(String(i.productId));
+    if (!product) throw bad(404, 'A product in this list was deleted');
+    const unit = product.unit;
     const qty = checkQty(i.qty, unit, 'Quantity', { allowZero: false });
+    // Medicines: each line is one batch, { batchNo, expiry, mrpRupees? }.
+    let batch = null;
+    if (product.tracksBatches) {
+      batch = {
+        batchNo: cleanBatchNo(i.batchNo, product.name),
+        expiry: parseExpiry(i.expiry, { required: true, label: product.name }),
+        mrpPaise: i.mrpRupees != null && i.mrpRupees !== '' ? rupeesToPaise(i.mrpRupees, `${product.name} MRP`) : undefined,
+      };
+    }
     let costPaise;
     if (i.costRupees != null && i.costRupees !== '') {
       if (typeof i.costRupees !== 'number' || !(i.costRupees >= 0)) throw bad(400, 'Enter a valid cost price in ₹');
       costPaise = Math.round(i.costRupees * 100);
     }
-    return { id: i.productId, qty, costPaise };
+    return { id: i.productId, qty, costPaise, batch };
   });
+  // Check the supplier's bill before any stock moves.
+  let bill = null;
+  if (supplier) {
+    const b = req.body;
+    const costed = plan.reduce((sum, p) => sum + (p.costPaise != null ? Math.round(p.qty * p.costPaise) : 0), 0);
+    const amountPaise = b.billAmountRupees != null && b.billAmountRupees !== '' ? supplierPaise(b.billAmountRupees, 'bill amount') : costed;
+    const paidPaise = b.paidRupees != null && b.paidRupees !== '' ? supplierPaise(b.paidRupees, 'amount paid') : amountPaise;
+    if (paidPaise > amountPaise) throw bad(400, 'Paid now is more than the bill');
+    bill = { amountPaise, paidPaise, mode: cleanMode(b.paidMode) };
+  }
   const updated = [];
   for (const p of plan) {
+    if (p.batch) {
+      const done = await changeBatches({ _id: p.id, businessId: bizId(req) }, (batches) => addBatch(batches, { ...p.batch, qty: p.qty, costPaise: p.costPaise }));
+      if (!done) continue;
+      let product = done.product;
+      if (p.costPaise != null) product = await InventoryProduct.findByIdAndUpdate(product._id, { $set: { costPaise: p.costPaise } }, { new: true });
+      updated.push({ product, qty: p.qty, batchNo: p.batch.batchNo });
+      continue;
+    }
     const product = await InventoryProduct.findOneAndUpdate(
       { _id: p.id, businessId: bizId(req) },
       [{ $set: { stockQty: { $round: [{ $add: ['$stockQty', p.qty] }, 3] }, updatedAt: '$$NOW', ...(p.costPaise != null ? { costPaise: p.costPaise } : {}) } }],
@@ -322,8 +488,85 @@ inventoryRoutes.post('/stock-in', wrap(async (req, res) => {
     );
     if (product) updated.push({ product, qty: p.qty });
   }
-  await logStock(req, updated.map(({ product, qty }) => ({ productId: product._id, delta: qty, after: product.stockQty, reason: 'stock_in', note })));
-  res.json({ items: updated.map(({ product }) => listItem(product)), units: roundQty(updated.reduce((s, u) => s + u.qty, 0)) });
+  await logStock(req, updated.map(({ product, qty, batchNo }) => ({
+    productId: product._id, delta: qty, after: product.stockQty, reason: 'stock_in',
+    note: [batchNo && `Batch ${batchNo}`, note].filter(Boolean).join(' · ') || undefined,
+  })));
+  const units = roundQty(updated.reduce((s, u) => s + u.qty, 0));
+
+  // The supplier's bill: what this delivery cost (given, or from the cost prices) and what was
+  // paid now. The rest is added to what the shop owes them.
+  let supplierOut = null;
+  if (bill) {
+    const found = await findOrCreateSupplier(req, supplier);
+    supplierOut = serializeSupplier(await recordSupplierBill(req, found, {
+      ...bill, billNo: supplierBill, units, note: `Stock in · ${updated.length} ${updated.length === 1 ? 'product' : 'products'}`,
+    }));
+  }
+  res.json({ items: updated.map(({ product }) => listItem(product)), units, supplier: supplierOut });
+}));
+
+// Medicines running out of date: every batch with stock that expires within `days` (default 90),
+// expired ones first. { items, expired, soon, valuePaise (at cost, or MRP) }.
+inventoryRoutes.get('/batches/expiring', wrap(async (req, res) => {
+  const days = Math.min(Math.max(Number(req.query.days) || 90, 1), 730);
+  const now = new Date();
+  const until = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+  const rows = await InventoryProduct.aggregate([
+    { $match: { businessId: bizId(req), tracksBatches: true } },
+    { $unwind: '$batches' },
+    { $match: { 'batches.qty': { $gt: 0 }, 'batches.expiry': { $ne: null, $lte: until } } },
+    { $sort: { 'batches.expiry': 1, name: 1 } },
+    { $limit: 500 },
+    { $project: { name: 1, unit: 1, costPaise: 1, pricePaise: 1, batch: '$batches' } },
+  ]);
+  const items = rows.map((r) => ({
+    productId: String(r._id),
+    name: r.name,
+    unit: r.unit || 'pcs',
+    batchNo: r.batch.batchNo,
+    expiry: r.batch.expiry,
+    qty: r.batch.qty,
+    mrpPaise: r.batch.mrpPaise ?? null,
+    costPaise: r.batch.costPaise ?? r.costPaise ?? null,
+    expired: isExpired(r.batch, now.getTime()),
+  }));
+  res.json({
+    items,
+    expired: items.filter((i) => i.expired).length,
+    soon: items.filter((i) => !i.expired).length,
+    valuePaise: Math.round(items.reduce((s, i) => s + i.qty * (i.costPaise ?? i.mrpPaise ?? 0), 0)),
+  });
+}));
+
+// Today's rates: change several prices at once (eggs move daily). Prices only, nothing else:
+// { items: [{ id, priceRupees?, wholesaleRupees?, packs?: [{ name, priceRupees?, wholesaleRupees? }] }] }.
+inventoryRoutes.post('/products/rates', wrap(async (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (!items.length) throw bad(400, 'Change at least one price');
+  if (items.length > 200) throw bad(400, 'Up to 200 products at a time');
+  if (items.some((i) => !mongoose.isValidObjectId(i?.id))) throw bad(400, 'Unknown product');
+  const products = new Map((await InventoryProduct.find({ _id: { $in: items.map((i) => i.id) }, businessId: bizId(req) }))
+    .map((p) => [String(p._id), p]));
+  const changed = [];
+  for (const i of items) {
+    const product = products.get(String(i.id));
+    if (!product) throw bad(404, 'A product in this list was deleted');
+    if (i.priceRupees !== undefined) product.pricePaise = rupeesToPaise(i.priceRupees, `${product.name} price`);
+    if (i.wholesaleRupees !== undefined) product.wholesalePricePaise = rupeesToPaise(i.wholesaleRupees, `${product.name} wholesale price`, { optional: true }) ?? undefined;
+    if (Array.isArray(i.packs)) {
+      for (const k of i.packs) {
+        const pack = product.packs.find((x) => x.name === k?.name);
+        if (!pack) throw bad(400, `${product.name} has no pack called ${k?.name}`);
+        if (k.priceRupees !== undefined) pack.pricePaise = rupeesToPaise(k.priceRupees, `${pack.name} price`);
+        if (k.wholesaleRupees !== undefined) pack.wholesalePricePaise = rupeesToPaise(k.wholesaleRupees, `${pack.name} wholesale price`, { optional: true }) ?? undefined;
+      }
+      product.markModified('packs');
+    }
+    changed.push(product);
+  }
+  for (const p of changed) await p.save();
+  res.json({ items: changed.map(listItem) });
 }));
 
 // Why the count is what it is: newest first.
@@ -334,7 +577,7 @@ inventoryRoutes.get('/products/:id/history', wrap(async (req, res) => {
     productId: req.params.id,
     businessId: bizId(req),
     ...(before && !Number.isNaN(before.getTime()) ? { createdAt: { $lt: before } } : {}),
-  }).sort({ createdAt: -1 }).limit(51);
+  }).sort({ createdAt: -1, _id: -1 }).limit(51); // _id: moves saved together (a damaged return) keep their order
   const page = rows.slice(0, 50);
   res.json({
     items: page.map((m) => ({
@@ -358,3 +601,5 @@ inventoryRoutes.get('/lookup/barcode/:barcode', wrap(async (req, res) => {
 
 // Bills, customers and WhatsApp offers (billingRoutes.js).
 inventoryRoutes.use(billingRoutes);
+// Suppliers and what the shop owes them (supplierRoutes.js).
+inventoryRoutes.use(supplierRoutes);

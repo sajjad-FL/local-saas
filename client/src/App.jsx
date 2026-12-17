@@ -72,6 +72,9 @@ export default function App() {
 
   // member statement links, the gym check-in page, and a scanned product QR are public
   const { pathname } = useLocation();
+  // QEVION pages built by the API (a customer's bill from WhatsApp, the app's privacy and
+  // account-deletion pages): on this domain only /api/* reaches the API, so hand them over.
+  if (pathname.startsWith('/bill/') || pathname.startsWith('/qevion/')) return <ApiPage />;
   if (pathname.startsWith('/s/') || pathname.startsWith('/c/') || pathname.startsWith('/v/')) {
     return (
       <Suspense fallback={<Loader page />}>
@@ -526,4 +529,12 @@ function CreateBusiness({ onCreated }) {
       </div>
     </div>
   );
+}
+
+// Loads the same path from the API (/bill/x → /api/bill/x), replacing this history entry.
+function ApiPage() {
+  useEffect(() => {
+    window.location.replace(`/api${window.location.pathname}${window.location.search}`);
+  }, []);
+  return <Loader page />;
 }

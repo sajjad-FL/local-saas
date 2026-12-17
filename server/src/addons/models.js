@@ -27,6 +27,31 @@ export const ElqivoProduct = model('ElqivoProduct', elqivoProductSchema);
 // Quantities are whole numbers for 'pcs'; items sold by weight or volume (kg, l…) allow 3 decimals.
 export const UNITS = ['pcs', 'kg', 'g', 'l', 'ml', 'm'];
 
+export const PRODUCT_KINDS = ['goods', 'service'];
+export const MAX_PACKS = 6;
+
+// GST rates a product can carry (prices are tax-inclusive). 0.25 and 3: diamonds, gold.
+export const GST_RATES = [0, 0.25, 3, 5, 12, 18, 28, 40];
+
+const packSchema = new Schema({
+  name: { type: String, required: true, trim: true, maxlength: 40 }, // Tray, Dozen, Coil, Box
+  size: { type: Number, required: true, min: 0 }, // how many of the product's unit are in one
+  pricePaise: { type: Number, required: true, min: 0 },
+  wholesalePricePaise: { type: Number, min: 0 },
+}, { _id: false });
+
+// One delivery of a medicine (or anything with an expiry): its batch number, expiry and how
+// many of the product's unit are left from it. A product's stockQty is the sum of its batches.
+const batchSchema = new Schema({
+  batchNo: { type: String, required: true, trim: true, maxlength: 40 },
+  expiry: Date, // the last day it can be sold (end of the month printed on the strip); empty = none
+  qty: { type: Number, required: true, min: 0 },
+  mrpPaise: { type: Number, min: 0 },
+  costPaise: { type: Number, min: 0 },
+  receivedAt: { type: Date, default: Date.now },
+}, { _id: false });
+export const MAX_BATCHES = 60;
+
 const inventoryProductSchema = new Schema({
   businessId: { type: Schema.Types.ObjectId, ref: 'Business', required: true },
   createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
@@ -43,6 +68,22 @@ const inventoryProductSchema = new Schema({
   color: { type: String, trim: true, maxlength: 200 },
   notes: { type: String, trim: true, maxlength: 2000 },
   imageUrl: String, // public R2 URL under qevion/products/<businessId>/
+  // Second price for trade buyers (shops, hotels, contractors): used for customers set to wholesale.
+  wholesalePricePaise: { type: Number, min: 0 },
+  // Bigger ways to sell it, taken from the same stock: a tray of 30 eggs, a 90 m coil of wire.
+  packs: { type: [packSchema], default: [] },
+  // service: labour or a charge (fan fitting, repair); sold like an item, never counted in stock.
+  kind: { type: String, enum: PRODUCT_KINDS, default: 'goods' },
+  favorite: { type: Boolean, default: false }, // a tap button on the Sell screen
+  // Medicines: stock is kept per batch with its expiry, and sold first-to-expire.
+  tracksBatches: { type: Boolean, default: false },
+  batches: { type: [batchSchema], default: [] },
+  batchRev: { type: Number, default: 0 }, // bumped on every batch change, so two sales can't both take the same strip
+  // Tax invoice: the GST rate inside the price (prices include tax), its HSN code, and the
+  // printed MRP (a price below it shows as "You saved" on the bill).
+  gstRate: { type: Number, enum: [...GST_RATES, null] },
+  hsn: { type: String, trim: true, maxlength: 8 },
+  mrpPaise: { type: Number, min: 0 },
 }, { timestamps: true });
 inventoryProductSchema.index({ businessId: 1, barcode: 1 }, { unique: true }); // one row per barcode per shop
 inventoryProductSchema.index({ businessId: 1, createdAt: -1, _id: -1 }); // catalog list, newest first
@@ -51,7 +92,7 @@ inventoryProductSchema.index({ businessId: 1, updatedAt: 1 }); // offline sync: 
 export const InventoryProduct = model('InventoryProduct', inventoryProductSchema);
 
 // Every change to a product's stock, so the shop can see why a count is what it is.
-export const STOCK_REASONS = ['opening', 'sale', 'return', 'cancel', 'stock_in', 'correction'];
+export const STOCK_REASONS = ['opening', 'sale', 'return', 'cancel', 'stock_in', 'correction', 'expired', 'supplier_return'];
 
 const inventoryStockMoveSchema = new Schema({
   businessId: { type: Schema.Types.ObjectId, ref: 'Business', required: true },
@@ -95,6 +136,7 @@ const inventoryCustomerSchema = new Schema({
   lastBillAt: Date,
   lastPromoAt: Date,
   lastReminderAt: Date,
+  priceLevel: { type: String, enum: ['retail', 'wholesale'], default: 'retail' }, // wholesale: trade prices on their bills
 }, { timestamps: true });
 inventoryCustomerSchema.index({ businessId: 1, phone: 1 }, { unique: true });
 inventoryCustomerSchema.index({ businessId: 1, lastBillAt: -1 });
@@ -112,13 +154,24 @@ const billLineSchema = new Schema({
   totalPaise: { type: Number, required: true, min: 0 },
   costPaise: Number, // buying price when sold (for profit); missing = unknown
   returnedQty: { type: Number, default: 0 },
+  // Sold as a pack (2 trays): qty counts packs, each takes packSize of the product's baseUnit.
+  packName: String,
+  detail: String, // size / part no. / salt, by kind of shop (shopKinds.lineDetail)
+  gstRate: Number, // GST % inside the price when sold (tax invoice breakup)
+  hsn: String,
+  mrpPaise: Number, // MRP of what was sold (per pack for a pack), for "You saved"
+  packSize: Number,
+  baseUnit: { type: String, enum: UNITS },
+  service: Boolean, // labour or a charge: no stock taken or put back
+  // Which batches the units came from (first to expire), for the bill and for returns.
+  batches: [{ _id: false, batchNo: String, expiry: Date, units: Number, back: { type: Number, default: 0 } }],
 }, { _id: false });
 
 export const PAYMENT_MODES = ['cash', 'upi', 'card', 'other', 'credit'];
 export const PAID_MODES = ['cash', 'upi', 'card', 'other'];
 
 const billReturnSchema = new Schema({
-  items: [{ _id: false, line: Number, qty: Number, amountPaise: Number }],
+  items: [{ _id: false, line: Number, qty: Number, amountPaise: Number, damaged: Boolean }], // damaged: thrown away, not back in stock
   refundPaise: { type: Number, required: true },
   refundMode: { type: String, enum: [...PAID_MODES, 'credit'], default: 'cash' }, // credit: taken off what they owe
   at: { type: Date, default: Date.now },
@@ -174,6 +227,44 @@ inventoryPaymentSchema.index({ businessId: 1, clientId: 1 }, { unique: true, par
 
 export const InventoryPayment = model('InventoryPayment', inventoryPaymentSchema);
 
+// QEVION supplier dues: who the shop buys from and what it still owes them.
+// balancePaise is what the shop owes this supplier; below 0 is an advance paid to them.
+const inventorySupplierSchema = new Schema({
+  businessId: { type: Schema.Types.ObjectId, ref: 'Business', required: true },
+  name: { type: String, required: true, trim: true, maxlength: 80 },
+  nameKey: { type: String, required: true }, // lower-case name: one supplier per name
+  phone: String, // WhatsApp number with country code, optional
+  note: { type: String, trim: true, maxlength: 200 },
+  balancePaise: { type: Number, default: 0 },
+  totalPurchasedPaise: { type: Number, default: 0 },
+  lastPurchaseAt: Date,
+  lastPaidAt: Date,
+}, { timestamps: true });
+inventorySupplierSchema.index({ businessId: 1, nameKey: 1 }, { unique: true });
+inventorySupplierSchema.index({ businessId: 1, balancePaise: -1 });
+
+export const InventorySupplier = model('InventorySupplier', inventorySupplierSchema);
+
+// One line of a supplier's account: a purchase (their bill: we owe more) or a payment to them.
+export const SUPPLIER_ENTRY_KINDS = ['purchase', 'payment', 'return']; // return: goods sent back, owed less
+const inventorySupplierEntrySchema = new Schema({
+  businessId: { type: Schema.Types.ObjectId, ref: 'Business', required: true },
+  supplierId: { type: Schema.Types.ObjectId, ref: 'InventorySupplier', required: true },
+  kind: { type: String, enum: SUPPLIER_ENTRY_KINDS, required: true },
+  amountPaise: { type: Number, required: true, min: 1 },
+  mode: { type: String, enum: PAID_MODES }, // payments
+  billNo: { type: String, trim: true, maxlength: 40 }, // purchases: the supplier's bill number
+  units: Number, // purchases from Stock in: how many units arrived
+  note: { type: String, trim: true, maxlength: 200 },
+  clientId: String,
+  at: { type: Date, default: Date.now },
+  by: { type: Schema.Types.ObjectId, ref: 'User' },
+}, { timestamps: true });
+inventorySupplierEntrySchema.index({ supplierId: 1, at: -1 });
+inventorySupplierEntrySchema.index({ businessId: 1, clientId: 1 }, { unique: true, partialFilterExpression: { clientId: { $type: 'string' } } });
+
+export const InventorySupplierEntry = model('InventorySupplierEntry', inventorySupplierEntrySchema);
+
 // Next bill number per shop and financial year, handed out atomically.
 const inventoryCounterSchema = new Schema({
   businessId: { type: Schema.Types.ObjectId, ref: 'Business', required: true },
@@ -208,6 +299,11 @@ const inventoryShopSchema = new Schema({
   billFooter: { type: String, trim: true, maxlength: 200 },
   creditEnabled: { type: Boolean, default: false }, // udhaar: bills paid later, balances, reminders
   paper: { type: String, enum: ['58', '80', 'a4'], default: '80' },
+  wholesaleEnabled: { type: Boolean, default: false }, // second price for trade buyers
+  batchesEnabled: { type: Boolean, default: false }, // medical stores: batches and expiry on stock and bills
+  licenceNo: { type: String, trim: true, maxlength: 60 }, // drug licence number, printed on bills
+  gstin: { type: String, trim: true, uppercase: true, maxlength: 15 }, // set: bills become tax invoices with a GST breakup
+  wholesaleLabel: { type: String, trim: true, maxlength: 20 }, // what this shop calls it: Wholesale, Contractor, Dealer
 }, { timestamps: true });
 
 export const InventoryShop = model('InventoryShop', inventoryShopSchema);

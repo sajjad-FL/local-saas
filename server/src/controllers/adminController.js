@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { User, Business, Member, Payment, AdminLog } from '../models/index.js';
 import { ADDONS } from '../addons/common.js';
+import { SHOP_KINDS, applyShopKindDefaults, shopKindOf } from '../addons/shopKinds.js';
 import { applyStorePage, ensureSlug, storeView } from '../addons/storeRoutes.js';
 import { createAccount } from './authController.js';
 import { TYPES, attendanceDefault } from './businessController.js';
@@ -42,6 +43,7 @@ const businessRow = (b, nums) => ({
   readOnlyAt: b.readOnlyAt || null,
   readOnlyReason: b.readOnlyReason || null,
   addons: addonFlags(b),
+  shopKind: shopKindOf(b),
   owner: b.ownerId ? { _id: b.ownerId._id, name: b.ownerId.name, phone: b.ownerId.phone, role: b.ownerId.role } : null,
   staffCount: b.staffIds?.length || 0,
   activeMembers: nums.members.get(String(b._id)) || 0,
@@ -184,6 +186,13 @@ export async function editBusiness(req, res, next) {
       bizChanges.push(`type: ${b.type} → ${body.type}`);
       b.type = body.type;
     }
+    let newKind = null;
+    if (body.shopKind !== undefined && body.shopKind !== shopKindOf(b)) {
+      if (!SHOP_KINDS[body.shopKind]) return res.status(400).json({ error: 'pick a shop kind' });
+      bizChanges.push(`shop kind: ${SHOP_KINDS[shopKindOf(b)].label} → ${SHOP_KINDS[body.shopKind].label}`);
+      b.shopKind = body.shopKind;
+      newKind = body.shopKind;
+    }
     if ((body.ownerName !== undefined || body.ownerPhone !== undefined) && !owner) {
       return res.status(400).json({ error: 'this business has no owner account to edit' });
     }
@@ -205,6 +214,7 @@ export async function editBusiness(req, res, next) {
 
     if (bizChanges.length) {
       await b.save();
+      if (newKind) await applyShopKindDefaults(b._id, newKind);
       await log(req, 'edit_business', { businessId: b._id, userId: b.ownerId, detail: bizChanges.join('; ').slice(0, 300) });
     }
     if (ownerChanges.length) {
@@ -359,13 +369,16 @@ export async function createOwnerAccount(req, res, next) {
     if (String(b.phone ?? '').replace(/\D/g, '').length < 10 || phone.length !== 10) return res.status(400).json({ error: 'phone must be 10 digits' });
     if (!businessName) return res.status(400).json({ error: 'enter the business name' });
     if (!TYPES.includes(b.type)) return res.status(400).json({ error: 'pick a business type' });
+    const shopKind = b.shopKind == null || b.shopKind === '' ? 'general' : b.shopKind;
+    if (!SHOP_KINDS[shopKind]) return res.status(400).json({ error: 'pick a shop kind' });
     if (await User.exists({ phone })) return res.status(409).json({ error: 'an account with this phone already exists — reset its password instead' });
     const { user, tempPassword } = await createAccount({ name, phone });
     const addons = Object.fromEntries(Object.keys(ADDONS).map((k) => [k, b.addons?.[k] === true]));
-    const business = await Business.create({ ownerId: user._id, name: businessName, type: b.type, attendanceEnabled: attendanceDefault(b.type), addons });
-    await log(req, 'create_account', { userId: user._id, businessId: business._id, detail: `${businessName} (${b.type})` });
+    const business = await Business.create({ ownerId: user._id, name: businessName, type: b.type, attendanceEnabled: attendanceDefault(b.type), addons, shopKind });
+    await applyShopKindDefaults(business._id, shopKind);
+    await log(req, 'create_account', { userId: user._id, businessId: business._id, detail: `${businessName} (${b.type}${addons.shopInventory ? `, ${SHOP_KINDS[shopKind].label}` : ''})` });
     for (const [k, on] of Object.entries(addons)) if (on) await log(req, 'addon_on', { businessId: business._id, userId: user._id, detail: ADDONS[k] });
-    res.status(201).json({ owner: { _id: user._id, name: user.name, phone: user.phone }, business: { _id: business._id, name: business.name, type: business.type }, tempPassword });
+    res.status(201).json({ owner: { _id: user._id, name: user.name, phone: user.phone }, business: { _id: business._id, name: business.name, type: business.type, shopKind }, tempPassword });
   } catch (err) {
     next(err);
   }
