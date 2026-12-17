@@ -46,6 +46,7 @@ const SHOP_KINDS = [
   ['textile', 'Cloth & garments'],
   ['eggs', 'Eggs & poultry'],
   ['motorparts', 'Motor & spare parts'],
+  ['restaurant', 'Restaurant / Hotel / Sweet shop'],
 ];
 const SHOP_KIND_HINT = {
   general: 'Plain products, MRP and stock.',
@@ -54,6 +55,7 @@ const SHOP_KIND_HINT = {
   textile: 'Sizes and colours, sell by metre, cloth wording.',
   eggs: 'Trays and pieces, daily rates, wholesale buyers.',
   motorparts: 'Part numbers, mechanic prices, labour charges.',
+  restaurant: 'Menu of dishes, dine-in table / takeaway on bills, cashier name, short bill numbers.',
 };
 function ShopKindField({ value, onChange }) {
   return (

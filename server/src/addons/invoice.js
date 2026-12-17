@@ -80,10 +80,18 @@ const fmtDate = (d, tz) => new Intl.DateTimeFormat('en-GB', { day: '2-digit', mo
 const fmtTime = (d, tz) => new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: tz }).format(d).toUpperCase();
 const qtyNum = (q) => (Number.isInteger(q) ? String(q) : String(Math.round(q * 1000) / 1000));
 
+/** "Dine In: 2", "Takeaway", "Delivery"; empty for a shop bill. */
+export function orderLabel(orderType, tableNo) {
+  if (orderType === 'dinein') return tableNo ? `Dine In: ${tableNo}` : 'Dine In';
+  if (orderType === 'takeaway') return 'Takeaway';
+  if (orderType === 'delivery') return 'Delivery';
+  return '';
+}
+
 /**
  * The invoice as HTML.
- * shop: { name, address, phone, gstin, licenceNo, footer }
- * bill: { billNo, soldAt, timeZone, byName, customerName, customerPhone, items[], subtotalPaise,
+ * shop: { kind, name, address, phone, gstin, licenceNo, footer }  (kind 'restaurant': restaurant layout)
+ * bill: { billNo, soldAt, timeZone, byName, orderType, tableNo, customerName, customerPhone, items[], subtotalPaise,
  *   discountPaise, totalPaise, returnedPaise, paidPaise, duePaise, paymentMode, paymentLabel, cancelled }
  *   each item: { name, detail, extra (batch text), qty, qtyLabel, unitLabel, pricePaise, totalPaise,
  *   returnedQty, returnedLabel, gstRate, hsn, mrpPaise }
@@ -99,8 +107,11 @@ export function invoiceHtml(shop, bill, opts = {}) {
   const totalQty = bill.items.reduce((s, l) => s + (l.unitLabel ? 1 : l.qty), 0);
   const looseQty = bill.items.some((l) => l.unitLabel);
   const title = shop.gstin ? 'Tax Invoice' : 'Bill';
+  // Restaurants: numbered lines, the table or takeaway, "Cashier", "Grand Total", "Visit again".
+  const restaurant = shop.kind === 'restaurant';
+  const order = orderLabel(bill.orderType, bill.tableNo);
 
-  const rows = bill.items.map((l) => `<tr>
+  const rows = bill.items.map((l, i) => `<tr>${restaurant ? `<td class="no">${i + 1}</td>` : ''}
     <td class="desc"><div class="nm">${esc(l.name)}</div>${[
       l.detail, l.extra, l.hsn && shop.gstin ? `HSN ${l.hsn}${l.gstRate != null ? ` · GST ${l.gstRate}%` : ''}` : '',
       l.returnedQty ? `${l.returnedLabel || qtyNum(l.returnedQty)} returned` : '',
@@ -141,7 +152,9 @@ export function invoiceHtml(shop, bill, opts = {}) {
   .cust div{font-weight:700;font-size:15px}.cust .r{text-align:right}.cust .ph{font-family:ui-monospace,Menlo,Consolas,monospace}
   table{width:100%;border-collapse:collapse}
   .items th{color:#1B4FA8;font-size:12px;letter-spacing:.04em;text-transform:uppercase;text-align:right;padding:6px 4px;border-bottom:1.5px dashed #C3C6D1}
-  .items th:first-child{text-align:left}
+  .items th:first-child,.items th.l{text-align:left}
+  .items .no{width:1.6em;color:#43474F;padding-right:2px}
+  .order{font-weight:800;font-family:inherit!important}
   .items td{padding:10px 4px;border-bottom:1px dashed #E0E3E5;vertical-align:top;font-size:14px}
   .items .q{text-align:center;color:#43474F;white-space:nowrap}
   .n{text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace;white-space:nowrap}
@@ -199,7 +212,8 @@ export function invoiceHtml(shop, bill, opts = {}) {
     <div class="title">${title}</div>
     <div class="meta">
       <span>Bill No: <b>${esc(bill.billNo)}</b></span><span class="r">Date: <b>${fmtDate(sold, tz)}</b></span>
-      <span>${bill.byName ? `Billed by: <b style="font-family:inherit">${esc(bill.byName)}</b>` : ''}</span><span class="r">Time: <b>${fmtTime(sold, tz)}</b></span>
+      <span>${bill.byName ? `${restaurant ? 'Cashier' : 'Billed by'}: <b style="font-family:inherit">${esc(bill.byName)}</b>` : ''}</span><span class="r">Time: <b>${fmtTime(sold, tz)}</b></span>
+      ${order ? `<span><b class="order">${esc(order)}</b></span><span></span>` : ''}
     </div>
     ${bill.cancelled ? '<div class="void">CANCELLED</div>' : ''}
     ${bill.customerName || bill.customerPhone ? `<hr><div class="cust">
@@ -207,10 +221,10 @@ export function invoiceHtml(shop, bill, opts = {}) {
       ${bill.customerPhone ? `<div class="r"><small>Phone number</small><span class="ph">${esc(bill.customerPhone)}</span></div>` : ''}
     </div>` : ''}
     <hr>
-    <table class="items"><thead><tr><th>Item description</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table>
+    <table class="items"><thead><tr>${restaurant ? '<th>No.</th><th class="l">Item</th>' : '<th>Item description</th>'}<th>Qty</th><th>${restaurant ? 'Price' : 'Rate'}</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="count"><span>Items: <b>${bill.items.length}</b>${looseQty ? '' : ` &nbsp;|&nbsp; Total Qty: <b>${qtyNum(totalQty)}</b>`}</span><span>${gst ? 'Incl. of all taxes' : ''}</span></div>
     ${after}
-    <div class="total"><span>Total amount</span><span>${rupee(bill.totalPaise)}</span></div>
+    <div class="total"><span>${restaurant ? 'Grand Total' : 'Total amount'}</span><span>${rupee(bill.totalPaise)}</span></div>
     ${settle}
     <div class="paid"><span>${bill.paymentMode === 'credit' ? (bill.duePaise > 0 ? 'On credit (pay later)' : 'Paid') : `Paid via ${esc(bill.paymentLabel || bill.paymentMode)}`}</span>${saved > 0 ? `<span class="saved">You Saved ${rupee(saved)}</span>` : ''}</div>
     ${opts.payUrl ? `<a class="pay" href="${esc(opts.payUrl)}">${esc(opts.payLabel || 'Pay by UPI')}</a>` : ''}
@@ -219,7 +233,7 @@ export function invoiceHtml(shop, bill, opts = {}) {
       <tbody>${gstRows}<tr class="t"><td>Total</td><td class="n">${money(gstTotal.taxable)}</td><td class="n">${money(gstTotal.cgst)}</td><td class="n">${money(gstTotal.sgst)}</td></tr></tbody></table></div>` : ''}
     <hr>
     <div class="bcw">${code128Svg(bill.billNo)}<div>${esc(bill.billNo)}</div></div>
-    <div class="thanks">* Thank you for shopping with us! *</div>
+    ${restaurant && shop.footer ? '' : `<div class="thanks">${restaurant ? '!! Thanks &amp; Visit Again !!' : '* Thank you for shopping with us! *'}</div>`}
     ${shop.footer ? `<div class="foot">${esc(shop.footer)}</div>` : ''}
   </div>
 </div></body></html>`;

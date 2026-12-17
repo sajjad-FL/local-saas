@@ -14,7 +14,7 @@ import { Business, User } from '../models/index.js';
 import { Expense } from '../models/Expense.js';
 import {
   AUDIENCES, InventoryBill, InventoryCounter, InventoryCustomer, InventoryPayment, InventoryProduct, InventoryPromotion,
-  InventoryShop, InventorySupplier, InventoryTombstone, PAID_MODES, PAYMENT_MODES, AccountDeletionRequest,
+  InventoryShop, InventorySupplier, InventoryTombstone, ORDER_TYPES, PAID_MODES, PAYMENT_MODES, AccountDeletionRequest,
 } from './models.js';
 import {
   billDate, billDue, billMessage, billNoFor, billTotals, fyLabel, normalizeWhatsApp, paymentLabel, prettyPhone,
@@ -115,6 +115,9 @@ function serializeBill(req, b) {
     savedPaise: savedPaise(b),
     returns: (b.returns || []).map((r) => ({ refundPaise: r.refundPaise, refundMode: r.refundMode, at: r.at, items: r.items })),
     note: b.note ?? null,
+    orderType: b.orderType ?? null,
+    tableNo: b.tableNo ?? null,
+    cashierName: b.cashierName ?? null,
     shareUrl,
     whatsappText,
     whatsappUrl: b.customerPhone ? waLink(b.customerPhone, whatsappText) : null,
@@ -136,6 +139,8 @@ const billListItem = (b) => ({
   paymentMode: b.paymentMode,
   duePaise: billDue(b),
   returnedPaise: b.returnedPaise || 0,
+  orderType: b.orderType ?? null,
+  tableNo: b.tableNo ?? null,
   sentAt: b.sentAt ?? null,
   cancelledAt: b.cancelledAt ?? null,
   soldAt: b.soldAt || b.createdAt,
@@ -207,6 +212,7 @@ function serializeSettings(req, s) {
     phone: s.phone ?? req.business.storePage?.phone ?? req.business.storePage?.whatsapp ?? null,
     upiId: s.upiId ?? null,
     billFooter: s.billFooter ?? null,
+    billNoStyle: s.billNoStyle === 'short' ? 'short' : 'fy',
     creditEnabled: !!s.creditEnabled,
     wholesaleEnabled: !!s.wholesaleEnabled,
     wholesaleLabel: s.wholesaleLabel || 'Wholesale',
@@ -237,8 +243,12 @@ billingRoutes.patch('/settings', wrap(async (req, res) => {
     if (v) set[field] = v; else unset[field] = 1;
   };
   text('address', 300);
-  text('phone', 20);
+  text('phone', 40);
   text('billFooter', 200);
+  if (b.billNoStyle !== undefined) {
+    if (!['fy', 'short'].includes(b.billNoStyle)) throw bad(400, 'billNoStyle must be fy or short');
+    set.billNoStyle = b.billNoStyle;
+  }
   if (b.upiId !== undefined) {
     if (b.upiId === null || b.upiId === '') unset.upiId = 1;
     else {
@@ -519,6 +529,16 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
   }
   const note = typeof b.note === 'string' ? b.note.trim().slice(0, 500) || undefined : undefined;
   const soldAt = pastTime(b.soldAt);
+  // Restaurants: dine-in (at a table), takeaway or delivery.
+  if (b.orderType != null && !ORDER_TYPES.includes(b.orderType)) throw bad(400, `orderType must be one of ${ORDER_TYPES.join(', ')}`);
+  const orderType = b.orderType ?? undefined;
+  const tableNo = orderType === 'dinein' && (typeof b.tableNo === 'string' || typeof b.tableNo === 'number')
+    ? String(b.tableNo).trim().slice(0, 12) || undefined
+    : undefined;
+  const settingsNow = await shopSettings(req);
+  // The name printed as "Cashier" on the bill: the first name of whoever is signed in.
+  const cashier = await User.findById(req.userId).select('name').lean();
+  const cashierName = cashier?.name ? String(cashier.name).trim().split(/\s+/)[0].slice(0, 40) : undefined;
 
   let customer = null;
   if (b.customer?.phone) {
@@ -543,7 +563,8 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
       businessId: bizId(req),
       fy,
       number: counter.seq,
-      billNo: billNoFor(fy, counter.seq),
+      // Short style prints just the number (143); it still restarts each April like the long one.
+      billNo: settingsNow.billNoStyle === 'short' ? String(counter.seq) : billNoFor(fy, counter.seq),
       clientId,
       soldAt,
       createdBy: req.userId,
@@ -555,6 +576,9 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
       paidPaise,
       paidMode,
       note,
+      orderType,
+      tableNo,
+      cashierName,
       shareToken: crypto.randomBytes(12).toString('base64url'),
     });
   } catch (err) {
@@ -1296,9 +1320,10 @@ billPages.get(['/bill/:token', '/api/bill/:token'], wrap(async (req, res) => {
   const due = billDue(bill);
   const number = String(bill.billNo || bill.number);
   const upi = due > 0 ? upiLink({ upiId: settings.upiId, payee: biz.name, amountPaise: due, note: `Bill ${number}` }) : null;
-  const by = bill.createdBy ? await User.findById(bill.createdBy).select('name').lean() : null;
+  const by = !bill.cashierName && bill.createdBy ? await User.findById(bill.createdBy).select('name').lean() : null;
   res.type('html').send(invoiceHtml(
     {
+      kind: shopKindOf(biz),
       name: biz.name,
       address: settings.address || biz.storePage?.address,
       phone: settings.phone || biz.storePage?.phone || biz.storePage?.whatsapp,
@@ -1310,7 +1335,9 @@ billPages.get(['/bill/:token', '/api/bill/:token'], wrap(async (req, res) => {
       billNo: number,
       soldAt: bill.soldAt || bill.createdAt,
       timeZone: biz.timezone || 'Asia/Kolkata',
-      byName: by?.name?.split(' ')[0] || null,
+      byName: bill.cashierName || by?.name?.split(' ')[0] || null,
+      orderType: bill.orderType || null,
+      tableNo: bill.tableNo || null,
       customerName: bill.customerName,
       customerPhone: bill.customerPhone ? prettyPhone(bill.customerPhone) : null,
       items: bill.items.map((l) => ({

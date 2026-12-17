@@ -99,6 +99,21 @@ const SHOPS = [
       { name: 'Puncture repair', price: 80, kind: 'service', favorite: true },
     ],
   },
+  {
+    kind: 'restaurant', phone: '9000000107', owner: 'Demo Restaurant Owner', shop: 'Demo Punjab Hotel',
+    items: [
+      { name: 'Rasgulla', price: 22, cost: 9, kind: 'service', category: 'Sweets', favorite: true },
+      { name: 'Gulab Jamun', price: 22, cost: 9, kind: 'service', category: 'Sweets', favorite: true },
+      { name: 'Kalakand', price: 30, cost: 14, kind: 'service', category: 'Sweets' },
+      { name: 'Samosa', price: 15, cost: 6, kind: 'service', category: 'Snacks' },
+      { name: 'Paneer Butter Masala', price: 220, cost: 110, kind: 'service', category: 'Main course', packs: [['Half', 1, 130]] },
+      { name: 'Dal Makhani', price: 160, cost: 70, kind: 'service', category: 'Main course', packs: [['Half', 1, 90]] },
+      { name: 'Butter Naan', price: 45, cost: 15, kind: 'service', category: 'Rice & breads' },
+      { name: 'Jeera Rice', price: 120, cost: 45, kind: 'service', category: 'Rice & breads', packs: [['Half', 1, 70]] },
+      { name: 'Lassi', price: 50, cost: 20, kind: 'service', category: 'Drinks' },
+      { name: 'Water Bottle 1L', price: 20, cost: 12, stock: 48, reorder: 12, category: 'Drinks' },
+    ],
+  },
 ];
 
 const CUSTOMERS = [
