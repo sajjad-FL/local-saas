@@ -61,6 +61,8 @@ const inventoryProductSchema = new Schema({
   costPaise: { type: Number, min: 0 }, // buying price; profit reports need it
   unit: { type: String, enum: UNITS, default: 'pcs' },
   stockQty: { type: Number, default: 0, min: 0 },
+  // Added with no stock and none received yet (e.g. from the starter list): not counted as out or low until the first stock arrives.
+  neverStocked: { type: Boolean },
   reorderLevel: { type: Number, default: 0, min: 0 }, // 0 = no low-stock alert
   brand: { type: String, trim: true, maxlength: 200 },
   category: { type: String, trim: true, maxlength: 200 },

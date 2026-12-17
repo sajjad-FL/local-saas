@@ -4,7 +4,7 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { InventoryProduct, InventoryStockMove, InventoryTombstone, GST_RATES, MAX_PACKS, PRODUCT_KINDS, UNITS } from './models.js';
-import { GOODS, LIST_SELECT, escapeRegex, listItem, logStock, roundQty, sellFields } from './stock.js';
+import { GOODS, LIST_SELECT, MARK_STOCKED, STOCKED, escapeRegex, listItem, logStock, roundQty, sellFields } from './stock.js';
 import { barcodeVariants, lookupPublicBarcode, normalizeBarcode } from './barcode.js';
 import { createPresignedUpload, deleteStoredPhotos, finalizeStoredPhoto, publicUrlFor } from './r2.js';
 import { bad, requireAddon, wrap } from './common.js';
@@ -237,8 +237,8 @@ inventoryRoutes.get('/products', wrap(async (req, res) => {
     const digits = q.replace(/\D/g, '');
     and.push({ $or: [{ name: rx }, { brand: rx }, { sku: rx }, { category: rx }, ...(digits.length >= 4 ? [{ barcode: { $regex: digits } }] : [])] });
   }
-  if (req.query.filter === 'out') and.push(GOODS, { stockQty: { $lte: 0 } });
-  else if (req.query.filter === 'low') and.push(GOODS, { reorderLevel: { $gt: 0 } }, { $expr: { $lte: ['$stockQty', '$reorderLevel'] } });
+  if (req.query.filter === 'out') and.push(GOODS, STOCKED, { stockQty: { $lte: 0 } });
+  else if (req.query.filter === 'low') and.push(GOODS, STOCKED, { reorderLevel: { $gt: 0 } }, { $expr: { $lte: ['$stockQty', '$reorderLevel'] } });
   else if (req.query.filter === 'favorite') and.push({ favorite: true });
   else if (req.query.filter === 'service') and.push({ kind: 'service' });
   if (req.query.category) and.push({ category: String(req.query.category) });
@@ -262,8 +262,8 @@ inventoryRoutes.get('/products-summary', wrap(async (req, res) => {
     { $group: {
       _id: null,
       all: { $sum: 1 },
-      out: { $sum: { $cond: [{ $and: [{ $ne: ['$kind', 'service'] }, { $lte: ['$stockQty', 0] }] }, 1, 0] } },
-      low: { $sum: { $cond: [{ $and: [{ $ne: ['$kind', 'service'] }, { $gt: ['$reorderLevel', 0] }, { $lte: ['$stockQty', '$reorderLevel'] }] }, 1, 0] } },
+      out: { $sum: { $cond: [{ $and: [{ $ne: ['$kind', 'service'] }, { $ne: ['$neverStocked', true] }, { $lte: ['$stockQty', 0] }] }, 1, 0] } },
+      low: { $sum: { $cond: [{ $and: [{ $ne: ['$kind', 'service'] }, { $ne: ['$neverStocked', true] }, { $gt: ['$reorderLevel', 0] }, { $lte: ['$stockQty', '$reorderLevel'] }] }, 1, 0] } },
       favorite: { $sum: { $cond: ['$favorite', 1, 0] } },
       service: { $sum: { $cond: [{ $eq: ['$kind', 'service'] }, 1, 0] } },
       stockValuePaise: { $sum: { $multiply: ['$stockQty', { $ifNull: ['$costPaise', '$pricePaise'] }] } },
@@ -296,6 +296,7 @@ inventoryRoutes.post('/products', wrap(async (req, res) => {
     }];
   }
   if (fields.kind === 'service') fields.tracksBatches = false;
+  if (fields.kind !== 'service' && !(fields.stockQty > 0)) fields.neverStocked = true;
   try {
     const product = await InventoryProduct.create({ ...fields, businessId: bizId(req), createdBy: req.userId });
     await logStock(req, [{ productId: product._id, delta: product.stockQty, after: product.stockQty, reason: 'opening' }]);
@@ -346,6 +347,7 @@ inventoryRoutes.patch('/products/:id', wrap(async (req, res) => {
     fields.batches = [];
   }
   product.set(fields);
+  if (product.stockQty > 0 || product.kind === 'service') product.neverStocked = undefined;
   try {
     await product.save();
   } catch (err) {
@@ -418,7 +420,7 @@ inventoryRoutes.post('/products/:id/stock', wrap(async (req, res) => {
   }
   const product = await InventoryProduct.findOneAndUpdate(
     { _id: req.params.id, businessId: bizId(req), stockQty: { $gte: -delta } },
-    [{ $set: { stockQty: { $round: [{ $add: ['$stockQty', delta] }, 3] }, updatedAt: '$$NOW' } }],
+    [{ $set: { stockQty: { $round: [{ $add: ['$stockQty', delta] }, 3] }, updatedAt: '$$NOW' } }, MARK_STOCKED],
     { new: true },
   );
   if (!product) return res.status(400).json({ error: 'Stock cannot go below 0' });
@@ -483,7 +485,7 @@ inventoryRoutes.post('/stock-in', wrap(async (req, res) => {
     }
     const product = await InventoryProduct.findOneAndUpdate(
       { _id: p.id, businessId: bizId(req) },
-      [{ $set: { stockQty: { $round: [{ $add: ['$stockQty', p.qty] }, 3] }, updatedAt: '$$NOW', ...(p.costPaise != null ? { costPaise: p.costPaise } : {}) } }],
+      [{ $set: { stockQty: { $round: [{ $add: ['$stockQty', p.qty] }, 3] }, updatedAt: '$$NOW', ...(p.costPaise != null ? { costPaise: p.costPaise } : {}) } }, MARK_STOCKED],
       { new: true },
     );
     if (product) updated.push({ product, qty: p.qty });

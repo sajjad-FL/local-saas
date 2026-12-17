@@ -82,7 +82,7 @@ export async function changeBatches(filter, fn) {
     const rev = product.batchRev ?? 0;
     const after = await InventoryProduct.findOneAndUpdate(
       { _id: product._id, batchRev: rev === 0 ? { $in: [0, null] } : rev },
-      { $set: { batches: kept, stockQty: roundQty(kept.reduce((s, b) => s + b.qty, 0)) }, $inc: { batchRev: 1 } },
+      { $set: { batches: kept, stockQty: roundQty(kept.reduce((s, b) => s + b.qty, 0)) }, $inc: { batchRev: 1 }, ...(kept.some((b) => b.qty > 0) ? { $unset: { neverStocked: 1 } } : {}) },
       { new: true },
     );
     if (after) return { product: after, result };

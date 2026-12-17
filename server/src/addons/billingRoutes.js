@@ -23,7 +23,7 @@ import {
 import { bad, escapeHtml as e, publicBase, wrap } from './common.js';
 import { SHOP_KINDS, lineDetail, shopKindOf } from './shopKinds.js';
 import { gstBreakup, invoiceHtml, savedPaise } from './invoice.js';
-import { LIST_SELECT, escapeRegex, logStock, roundQty, serializeListItem, stockUnits } from './stock.js';
+import { LIST_SELECT, MARK_STOCKED, escapeRegex, logStock, roundQty, serializeListItem, stockUnits } from './stock.js';
 import { changeBatches, putBack, sellOrder, takeUnits, unitsToReturn } from './batches.js';
 
 const MAX_PAISE = 1_000_000_000; // ₹1 crore
@@ -771,7 +771,7 @@ async function stockBack(req, bill, index, units, reason) {
   }
   const after = await InventoryProduct.findOneAndUpdate(
     filter,
-    [{ $set: { stockQty: { $round: [{ $add: ['$stockQty', units] }, 3] }, updatedAt: '$$NOW' } }],
+    [{ $set: { stockQty: { $round: [{ $add: ['$stockQty', units] }, 3] }, updatedAt: '$$NOW' } }, MARK_STOCKED],
     { new: true },
   );
   return after ? { productId: after._id, delta: units, after: after.stockQty, reason, billId: bill._id, billNo: bill.billNo } : null;
@@ -961,7 +961,7 @@ billingRoutes.get('/dashboard', wrap(async (req, res) => {
       { $match: { businessId: bizId(req), balancePaise: { $gt: 0 } } },
       { $group: { _id: null, paise: { $sum: '$balancePaise' }, count: { $sum: 1 } } },
     ]),
-    InventoryProduct.find({ businessId: bizId(req), kind: { $ne: 'service' }, $or: [{ stockQty: { $lte: 0 } }, { reorderLevel: { $gt: 0 }, $expr: { $lte: ['$stockQty', '$reorderLevel'] } }] })
+    InventoryProduct.find({ businessId: bizId(req), kind: { $ne: 'service' }, neverStocked: { $ne: true }, $or: [{ stockQty: { $lte: 0 } }, { reorderLevel: { $gt: 0 }, $expr: { $lte: ['$stockQty', '$reorderLevel'] } }] })
       .sort({ stockQty: 1 }).limit(5).select(LIST_SELECT),
     InventoryBill.find({ businessId: bizId(req) }).sort({ soldAt: -1, _id: -1 }).limit(3),
     shopSettings(req),
@@ -977,7 +977,7 @@ billingRoutes.get('/dashboard', wrap(async (req, res) => {
       { $group: { _id: { $lt: ['$batches.expiry', new Date()] }, count: { $sum: 1 } } },
     ]),
   ]);
-  const lowCount = await InventoryProduct.countDocuments({ businessId: bizId(req), kind: { $ne: 'service' }, $or: [{ stockQty: { $lte: 0 } }, { reorderLevel: { $gt: 0 }, $expr: { $lte: ['$stockQty', '$reorderLevel'] } }] });
+  const lowCount = await InventoryProduct.countDocuments({ businessId: bizId(req), kind: { $ne: 'service' }, neverStocked: { $ne: true }, $or: [{ stockQty: { $lte: 0 } }, { reorderLevel: { $gt: 0 }, $expr: { $lte: ['$stockQty', '$reorderLevel'] } }] });
   res.json({
     today,
     yesterdaySalesPaise: yesterday.salesPaise,

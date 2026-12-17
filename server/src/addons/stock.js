@@ -45,11 +45,18 @@ export function sellFields(p) {
     gstRate: p.gstRate ?? null,
     hsn: p.hsn ?? null,
     mrpPaise: p.mrpPaise ?? null,
+    neverStocked: !!p.neverStocked,
   };
 }
 
 // The fields a catalog row needs (list, sync, dashboard).
-export const LIST_SELECT = 'name barcode pricePaise costPaise unit stockQty reorderLevel brand category sku color imageUrl wholesalePricePaise packs kind favorite tracksBatches batches gstRate hsn mrpPaise createdAt updatedAt';
+export const LIST_SELECT = 'name barcode pricePaise costPaise unit stockQty reorderLevel brand category sku color imageUrl wholesalePricePaise packs kind favorite tracksBatches batches gstRate hsn mrpPaise neverStocked createdAt updatedAt';
+
+// Out or low only counts items that have had stock at least once.
+export const STOCKED = { neverStocked: { $ne: true } };
+
+// Last stage of a stock update pipeline: the first stock in clears neverStocked.
+export const MARK_STOCKED = { $set: { neverStocked: { $cond: [{ $gt: ['$stockQty', 0] }, '$$REMOVE', '$neverStocked'] } } };
 
 // Goods only: services have no stock to run low on.
 export const GOODS = { kind: { $ne: 'service' } };
