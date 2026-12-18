@@ -61,6 +61,8 @@ const inventoryProductSchema = new Schema({
   costPaise: { type: Number, min: 0 }, // buying price; profit reports need it
   unit: { type: String, enum: UNITS, default: 'pcs' },
   stockQty: { type: Number, default: 0, min: 0 },
+  // Added with no stock and none received yet (e.g. from the starter list): not counted as out or low until the first stock arrives.
+  neverStocked: { type: Boolean },
   reorderLevel: { type: Number, default: 0, min: 0 }, // 0 = no low-stock alert
   brand: { type: String, trim: true, maxlength: 200 },
   category: { type: String, trim: true, maxlength: 200 },
@@ -178,6 +180,8 @@ const billReturnSchema = new Schema({
   by: { type: Schema.Types.ObjectId, ref: 'User' },
 }, { _id: false });
 
+export const ORDER_TYPES = ['dinein', 'takeaway', 'delivery'];
+
 const inventoryBillSchema = new Schema({
   businessId: { type: Schema.Types.ObjectId, ref: 'Business', required: true },
   fy: String, // Indian financial year, e.g. 2026-27; numbers restart each April
@@ -199,6 +203,10 @@ const inventoryBillSchema = new Schema({
   returns: { type: [billReturnSchema], default: [] },
   returnedPaise: { type: Number, default: 0 },
   note: { type: String, trim: true, maxlength: 500 },
+  // Restaurants: how the food went out, and the table for dine-in.
+  orderType: { type: String, enum: ORDER_TYPES },
+  tableNo: { type: String, trim: true, maxlength: 12 },
+  cashierName: { type: String, trim: true, maxlength: 40 }, // who made the bill, as printed on it
   shareToken: { type: String, required: true, unique: true }, // public bill page: /bill/<shareToken>
   sentAt: Date, // last time it was sent on WhatsApp
   cancelledAt: Date, // cancelled bills keep their number; stock went back
@@ -294,9 +302,10 @@ export const InventoryPromotion = model('InventoryPromotion', inventoryPromotion
 const inventoryShopSchema = new Schema({
   businessId: { type: Schema.Types.ObjectId, ref: 'Business', required: true, unique: true },
   address: { type: String, trim: true, maxlength: 300 },
-  phone: { type: String, trim: true, maxlength: 20 },
+  phone: { type: String, trim: true, maxlength: 40 }, // room for two numbers: 95234 53222 / 95234 52888
   upiId: { type: String, trim: true, maxlength: 60 },
   billFooter: { type: String, trim: true, maxlength: 200 },
+  billNoStyle: { type: String, enum: ['fy', 'short'], default: 'fy' }, // fy: 2026-27/0143 · short: 143
   creditEnabled: { type: Boolean, default: false }, // udhaar: bills paid later, balances, reminders
   paper: { type: String, enum: ['58', '80', 'a4'], default: '80' },
   wholesaleEnabled: { type: Boolean, default: false }, // second price for trade buyers

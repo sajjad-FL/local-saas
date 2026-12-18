@@ -1,5 +1,6 @@
 // Pure helpers for QEVION billing: phone numbers, bill totals and WhatsApp message text.
 // No database here, so test.js can check them.
+import { orderLabel } from './invoice.js';
 
 // A WhatsApp number as digits with the country code. A bare 10-digit number (or 0 + 10) is Indian.
 // Returns null when it can't be a phone number.
@@ -51,7 +52,8 @@ const UNIT_LABEL = { pcs: '', kg: ' kg', g: ' g', l: ' L', ml: ' ml', m: ' m' };
 export const qtyLabel = (qty, unit = 'pcs') => `${Number(qty).toLocaleString('en-IN', { maximumFractionDigits: 3 })}${UNIT_LABEL[unit] ?? ''}`;
 // A bill line's quantity: "2 kg", or for packs "2 × Tray of 30".
 export const lineQtyLabel = (l, qty = l.qty) => (l.packName
-  ? `${qtyLabel(qty)} × ${l.packName}${/\d/.test(l.packName) ? '' : ` of ${qtyLabel(l.packSize, l.baseUnit || 'pcs')}`}`
+  // "Strip of 15" already says its size; a restaurant's "Half" plate (1 piece) needs none.
+  ? `${qtyLabel(qty)} × ${l.packName}${/\d/.test(l.packName) || (l.packSize === 1 && (l.baseUnit || 'pcs') === 'pcs') ? '' : ` of ${qtyLabel(l.packSize, l.baseUnit || 'pcs')}`}`
   : qtyLabel(qty, l.unit));
 
 // Medicines: "Batch B123 · Exp 03/27" for each batch a line was sold from.
@@ -89,7 +91,7 @@ export function billMessage({ shopName, bill, url, timeZone }) {
   const shown = items.length > MAX_MESSAGE_LINES ? items.slice(0, MAX_MESSAGE_LINES - 5) : items;
   const lines = [
     `*${shopName}*`,
-    `Bill ${number} · ${billDate(bill.soldAt || bill.createdAt, timeZone)}`,
+    `Bill ${number}${orderLabel(bill.orderType, bill.tableNo) ? ` · ${orderLabel(bill.orderType, bill.tableNo)}` : ''} · ${billDate(bill.soldAt || bill.createdAt, timeZone)}`,
     '',
     ...shown.map((l) => `${l.name}${l.detail ? ` (${l.detail})` : ''} × ${lineQtyLabel(l)} = ${rupees(l.totalPaise)}${l.batches?.length ? `\n   _${lineBatchLabel(l)}_` : ''}`),
   ];

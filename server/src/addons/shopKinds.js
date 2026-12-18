@@ -10,15 +10,25 @@ export const SHOP_KINDS = {
   textile: { label: 'Cloth & garments', defaults: {} },
   eggs: { label: 'Eggs & poultry', defaults: { wholesaleEnabled: true, wholesaleLabel: 'Wholesale' } },
   motorparts: { label: 'Motor & spare parts', defaults: { wholesaleEnabled: true, wholesaleLabel: 'Mechanic' } },
+  // Dine-in, takeaway and delivery bills with a table number; dishes are made to order (no stock).
+  restaurant: { label: 'Restaurant / Hotel / Sweet shop', defaults: { billNoStyle: 'short' }, fill: { billFooter: '!! Thanks & Visit Again !!' } },
 };
 export const SHOP_KIND_KEYS = Object.keys(SHOP_KINDS);
 
 export const shopKindOf = (business) => (SHOP_KINDS[business?.shopKind] ? business.shopKind : 'general');
 
-/** Turns on what this kind of shop needs. The owner can still change any of it later in Shop settings. */
+/**
+ * Turns on what this kind of shop needs. The owner can still change any of it later in Shop settings.
+ * `fill` values (the bill footer) are only put in where the shop has none, never over the owner's own.
+ */
 export async function applyShopKindDefaults(businessId, kind) {
-  const set = SHOP_KINDS[kind]?.defaults;
-  if (!set || !Object.keys(set).length) return;
+  const set = { ...(SHOP_KINDS[kind]?.defaults || {}) };
+  const fill = SHOP_KINDS[kind]?.fill || {};
+  if (Object.keys(fill).length) {
+    const shop = await InventoryShop.findOne({ businessId }).select(Object.keys(fill).join(' ')).lean();
+    for (const [k, v] of Object.entries(fill)) if (!shop?.[k]) set[k] = v;
+  }
+  if (!Object.keys(set).length) return;
   await InventoryShop.updateOne({ businessId }, { $set: set, $setOnInsert: { businessId } }, { upsert: true });
 }
 
