@@ -423,7 +423,7 @@ export default function Members() {
     );
   };
   const openRow = (e, id) => { if (!e.target.closest('a, button, input, label, select')) openMember(id, e); };
-  const title = W.member === 'member' ? 'Members' : `${W.member[0].toUpperCase()}${W.member.slice(1)}s`;
+  const title = biz.addons?.shopInventory ? 'Plan customers' : W.member === 'member' ? 'Members' : `${W.member[0].toUpperCase()}${W.member.slice(1)}s`;
   const subtitle = [
     plural(filterCounts.all, `active ${W.member}`),
     filterCounts.new > 0 && `${filterCounts.new} joined this month`,

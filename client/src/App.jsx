@@ -29,6 +29,14 @@ import {
   BIZ_TYPES,
   CheckIcon,
   Loader,
+  ScanBarcodeIcon,
+  ReceiptIcon,
+  BoxIcon,
+  WalletIcon,
+  TruckIcon,
+  TrendingUpIcon,
+  MegaphoneIcon,
+  StoreIcon,
 } from './ui.jsx';
 import Login from './pages/Login.jsx';
 import FirstPassword from './pages/FirstPassword.jsx';
@@ -51,8 +59,37 @@ const Rooms = lazy(() => import('./pages/Rooms.jsx'));
 const CheckIn = lazy(() => import('./pages/CheckIn.jsx'));
 const ProductCertificate = lazy(() => import('./pages/ProductCertificate.jsx'));
 const AdminPanel = lazy(() => import('./pages/Admin.jsx'));
+// QEVION billing (shops with the Shop inventory add-on)
+const NewSale = lazy(() => import('./pages/billing/NewSale.jsx'));
+const Bills = lazy(() => import('./pages/billing/Bills.jsx'));
+const BillPage = lazy(() => import('./pages/billing/Bill.jsx'));
+const Stock = lazy(() => import('./pages/billing/Stock.jsx'));
+const ItemForm = lazy(() => import('./pages/billing/ItemForm.jsx'));
+const Item = lazy(() => import('./pages/billing/Item.jsx'));
+const StockIn = lazy(() => import('./pages/billing/StockIn.jsx'));
+const Rates = lazy(() => import('./pages/billing/Rates.jsx'));
+const Expiry = lazy(() => import('./pages/billing/Expiry.jsx'));
+const Labels = lazy(() => import('./pages/billing/Labels.jsx'));
+const ShopCustomers = lazy(() => import('./pages/billing/Customers.jsx'));
+const ShopCustomer = lazy(() => import('./pages/billing/Customer.jsx'));
+const Suppliers = lazy(() => import('./pages/billing/Suppliers.jsx'));
+const Supplier = lazy(() => import('./pages/billing/Supplier.jsx'));
+const ShopReports = lazy(() => import('./pages/billing/ShopReports.jsx'));
+const Offers = lazy(() => import('./pages/billing/Offers.jsx'));
+const Offer = lazy(() => import('./pages/billing/Offers.jsx').then((m) => ({ default: m.Offer })));
+const ShopSettings = lazy(() => import('./pages/billing/ShopSettings.jsx'));
 
 import { BizContext, ThemeContext, useBiz, useTheme } from './contexts.js';
+
+// QEVION shops: the rest of the app's screens, after New sale and Bills.
+const SHOP_MENU = [
+  { to: '/billing/stock', label: 'Stock', icon: BoxIcon },
+  { to: '/billing/customers', label: 'Customers & dues', icon: WalletIcon },
+  { to: '/billing/suppliers', label: 'Suppliers', icon: TruckIcon },
+  { to: '/billing/reports', label: 'Shop reports', icon: TrendingUpIcon },
+  { to: '/billing/offers', label: 'Offers', icon: MegaphoneIcon },
+  { to: '/billing/settings', label: 'Shop settings', icon: StoreIcon },
+];
 export { useBiz, useTheme };
 
 export default function App() {
@@ -175,11 +212,13 @@ function Shell({ onLogout }) {
   const typeConfig = BIZ_TYPES[biz.type] || BIZ_TYPES.gym;
   const attendanceOn = biz.attendanceEnabled !== false;
   const isHostel = biz.type === 'hostel';
+  // QEVION: the shop bills here too (New sale, Bills), the same bills as the phone app
+  const billingOn = !!biz.addons?.shopInventory;
   const TypeIcon = typeConfig.icon;
   // sidebar business card: initials, then "Gym · 24 members"
   const bizInitials = (biz.name || '?').trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
   const bizKind = { gym: 'Gym', hostel: 'Hostel', mess: 'Mess', tuition: 'Tuition', shop: 'Shop' }[biz.type] || 'Business';
-  const memberWord = words(biz.type).member === 'member' ? 'Members' : words(biz.type).member[0].toUpperCase() + words(biz.type).member.slice(1) + 's';
+  const memberWord = billingOn ? 'Plan customers' : words(biz.type).member === 'member' ? 'Members' : words(biz.type).member[0].toUpperCase() + words(biz.type).member.slice(1) + 's';
 
   const getPageTitle = (path) => {
     if (path === '/') return 'Dashboard';
@@ -188,6 +227,14 @@ function Shell({ onLogout }) {
     if (path.startsWith('/reports')) return 'Money';
     if (path.startsWith('/setup')) return 'Setup';
     if (path.startsWith('/sales')) return 'Sales';
+    if (path.startsWith('/billing/new')) return 'New sale';
+    if (path.startsWith('/billing/stock')) return 'Stock';
+    if (path.startsWith('/billing/customers')) return 'Customers & dues';
+    if (path.startsWith('/billing/suppliers')) return 'Suppliers';
+    if (path.startsWith('/billing/reports')) return 'Shop reports';
+    if (path.startsWith('/billing/offers')) return 'Offers';
+    if (path.startsWith('/billing/settings')) return 'Shop settings';
+    if (path.startsWith('/billing')) return 'Bills';
     if (path.startsWith('/settings')) return 'Settings';
     if (path.startsWith('/attendance')) return 'Attendance';
     if (path.startsWith('/enquiries')) return 'Enquiries';
@@ -242,6 +289,24 @@ function Shell({ onLogout }) {
               <HomeIcon size={18} />
               <span>Dashboard</span>
             </NavLink>
+            {billingOn && (
+              <>
+                <NavLink to="/billing/new" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
+                  <ScanBarcodeIcon size={18} />
+                  <span>New sale</span>
+                </NavLink>
+                <NavLink to="/billing/bills" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
+                  <ReceiptIcon size={18} />
+                  <span>Bills</span>
+                </NavLink>
+                {SHOP_MENU.map((m) => (
+                  <NavLink key={m.to} to={m.to} className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
+                    <m.icon size={18} />
+                    <span>{m.label}</span>
+                  </NavLink>
+                ))}
+              </>
+            )}
             <NavLink to="/members" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
               <UsersIcon size={18} />
               <span>{memberWord}</span>
@@ -359,6 +424,9 @@ function Shell({ onLogout }) {
           <nav className="db-tabs app-menu-row" aria-label="Go to">
             {[
               { to: '/', label: 'Dashboard', icon: HomeIcon },
+              billingOn && { to: '/billing/new', label: 'New sale', icon: ScanBarcodeIcon },
+              billingOn && { to: '/billing/bills', label: 'Bills', icon: ReceiptIcon },
+              ...(billingOn ? SHOP_MENU : []),
               { to: '/members', label: memberWord, icon: UsersIcon },
               isHostel && { to: '/rooms', label: 'Rooms', icon: DoorIcon },
               attendanceOn && { to: '/attendance', label: 'Attendance', icon: CalendarCheckIcon },
@@ -401,6 +469,27 @@ function Shell({ onLogout }) {
               <Route path="/reports" element={<Reports />} />
               <Route path="/setup" element={<Setup />} />
               <Route path="/sales" element={<Sales />} />
+              <Route path="/billing/new" element={billingOn ? <NewSale /> : <Navigate to="/" replace />} />
+              <Route path="/billing/bills" element={billingOn ? <Bills /> : <Navigate to="/" replace />} />
+              <Route path="/billing/bills/:id" element={billingOn ? <BillPage /> : <Navigate to="/" replace />} />
+              {[
+                ['/billing/stock', <Stock />],
+                ['/billing/stock/new', <ItemForm />],
+                ['/billing/stock/in', <StockIn />],
+                ['/billing/stock/rates', <Rates />],
+                ['/billing/stock/expiry', <Expiry />],
+                ['/billing/stock/labels', <Labels />],
+                ['/billing/stock/:id', <Item />],
+                ['/billing/stock/:id/edit', <ItemForm />],
+                ['/billing/customers', <ShopCustomers />],
+                ['/billing/customers/:id', <ShopCustomer />],
+                ['/billing/suppliers', <Suppliers />],
+                ['/billing/suppliers/:id', <Supplier />],
+                ['/billing/reports', <ShopReports />],
+                ['/billing/offers', <Offers />],
+                ['/billing/offers/:id', <Offer />],
+                ['/billing/settings', <ShopSettings />],
+              ].map(([path, el]) => <Route key={path} path={path} element={billingOn ? el : <Navigate to="/" replace />} />)}
               <Route path="/settings" element={<Settings />} />
               <Route path="/attendance" element={<Attendance />} />
               <Route path="/enquiries" element={<Enquiries />} />

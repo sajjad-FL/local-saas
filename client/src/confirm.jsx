@@ -31,6 +31,7 @@ export function ConfirmHost() {
       title={request?.title}
       message={request?.message}
       confirmText={request?.confirmText || 'Confirm'}
+      cancelText={request?.cancelText || 'Cancel'}
       danger={request?.danger}
       icon={request?.icon}
     />

@@ -6,7 +6,7 @@ import mongoose from 'mongoose';
 import { InventoryProduct, InventoryStockMove, InventoryTombstone, GST_RATES, MAX_PACKS, PRODUCT_KINDS, UNITS } from './models.js';
 import { GOODS, LIST_SELECT, MARK_STOCKED, STOCKED, escapeRegex, listItem, logStock, roundQty, sellFields } from './stock.js';
 import { barcodeVariants, lookupPublicBarcode, normalizeBarcode } from './barcode.js';
-import { createPresignedUpload, deleteStoredPhotos, finalizeStoredPhoto, publicUrlFor } from './r2.js';
+import { createPresignedUpload, deleteStoredPhotos, finalizeStoredPhoto, publicUrlFor, uploadObject } from './r2.js';
 import { bad, requireAddon, wrap } from './common.js';
 import { billingRoutes } from './billingRoutes.js';
 import { addBatch, changeBatches, cleanBatchNo, isExpired, parseExpiry, sellOrder, takeUnits } from './batches.js';
@@ -220,6 +220,20 @@ inventoryRoutes.post('/uploads/presign', wrap(async (req, res) => {
   }
   const { key, uploadUrl, publicUrl } = await createPresignedUpload({ project: PROJECT, businessId: String(bizId(req)), contentType });
   res.json({ uploadUrl, key, publicUrl, expiresIn: Number(process.env.PRESIGN_TTL_SECONDS) || 300 });
+}));
+
+// The website sends the photo through here as { contentType, data: base64 }: a browser
+// can't PUT straight to R2 without CORS on the bucket. The page shrinks it first, so it fits
+// the app-wide 5 MB JSON limit. The server compresses it again if needed.
+inventoryRoutes.post('/uploads', wrap(async (req, res) => {
+  const contentType = String(req.body?.contentType ?? '').trim().toLowerCase();
+  const data = req.body?.data;
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(contentType)) {
+    return res.status(400).json({ error: 'contentType must be image/jpeg, image/png, or image/webp' });
+  }
+  if (typeof data !== 'string' || !data) return res.status(400).json({ error: 'data (base64) required' });
+  const raw = data.includes(',') ? data.slice(data.indexOf(',') + 1) : data;
+  res.json(await uploadObject({ ...photoOwner(req), contentType, body: Buffer.from(raw, 'base64') }));
 }));
 
 // The catalog: newest first. q searches name, brand, SKU and barcode across the whole shop;
