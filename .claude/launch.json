@@ -4,14 +4,60 @@
     {
       "name": "api",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "server", "run", "dev"],
+      "runtimeArgs": [
+        "--prefix",
+        "server",
+        "run",
+        "dev"
+      ],
       "port": 4000
     },
     {
       "name": "web",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "client", "run", "dev"],
+      "runtimeArgs": [
+        "--prefix",
+        "client",
+        "run",
+        "dev"
+      ],
       "port": 5174
+    },
+    {
+      "name": "api-localdb",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "server/scripts/run-with-env.mjs",
+        "MONGO_URL=mongodb://127.0.0.1:27017/qevion_restaurant_test",
+        "PORT=4100",
+        "--",
+        "npm",
+        "--prefix",
+        "server",
+        "run",
+        "dev"
+      ],
+      "port": 4100
+    },
+    {
+      "name": "qevion-web-localdb",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "server/scripts/run-with-env.mjs",
+        "EXPO_PUBLIC_API_URL=http://localhost:4100",
+        "CI=1",
+        "NODE_OPTIONS=--max-old-space-size=8192",
+        "--",
+        "npm",
+        "--prefix",
+        "QEVION",
+        "run",
+        "web",
+        "--",
+        "--port",
+        "8090"
+      ],
+      "port": 8090
     }
   ]
 }
