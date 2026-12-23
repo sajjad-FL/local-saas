@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
+import { toast } from '../../toast.jsx';
 import { confirmAction } from '../../confirm.jsx';
 import { Loader, WhatsAppIcon, EditIcon, TrashIcon, RupeeIcon } from '../../ui.jsx';
 import { shopApi, formatRupees, formatWhen, MODE_LABEL, normalizeWhatsApp, parseRupeesInput, newClientId } from '../../billing/lib.js';
-import { useShopSettings, PageHead, Modal, Field, Seg, Stat, canManage } from '../../billing/parts.jsx';
+import { useShopSettings, PageHead, Modal, Field, Seg, Stat, canManage, takesDues } from '../../billing/parts.jsx';
 import '../../billing/billing.css';
 
 const MODES = ['cash', 'upi', 'card', 'other'].map((k) => ({ key: k, label: MODE_LABEL[k] }));
@@ -13,13 +14,13 @@ const MODES = ['cash', 'upi', 'card', 'other'].map((k) => ({ key: k, label: MODE
 /** One customer: what they owe, their bills and payments; take a payment, remind on WhatsApp. */
 export default function Customer() {
   const biz = useBiz();
+  const dues = takesDues(biz);
   const { id } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: settings } = useShopSettings(biz._id);
   const { data, error } = useQuery({ queryKey: ['qv-customer', biz._id, id], queryFn: () => shopApi(biz._id, `/customers/${id}`) });
   const [modal, setModal] = useState(null); // 'pay' | 'edit'
-  const [msg, setMsg] = useState(null);
 
   if (error) return <div className="qv-empty card"><h2>Could not open this customer</h2><p>{error.message}</p><Link className="btn" to="/billing/customers">Customers</Link></div>;
   if (!data || !settings) return <Loader label="Opening" />;
@@ -44,8 +45,9 @@ export default function Customer() {
     if (!ok) return;
     try {
       await shopApi(biz._id, `/customers/${c.id}/payments/${p.id}`, { method: 'DELETE' });
+      toast('Payment removed.');
       refresh();
-    } catch (e) { setMsg(e.message); }
+    } catch (e) { toast.error(e.message); }
   }
 
   async function remove() {
@@ -54,25 +56,25 @@ export default function Customer() {
     try {
       await shopApi(biz._id, `/customers/${c.id}`, { method: 'DELETE' });
       queryClient.invalidateQueries({ queryKey: ['qv-customers', biz._id] });
+      toast(`${c.name || c.phoneDisplay} deleted.`);
       navigate('/billing/customers', { replace: true });
-    } catch (e) { setMsg(e.message); }
+    } catch (e) { toast.error(e.message); }
   }
 
   return (
     <div className="qv-page">
-      <PageHead crumbs={[{ label: 'Customers & dues', to: '/billing/customers' }, { label: c.name || c.phoneDisplay }]} title={c.name || c.phoneDisplay} kicker={[c.name && c.phoneDisplay, c.priceLevel === 'wholesale' && `${settings.wholesaleLabel} prices`, c.promoOptIn ? 'Gets offers' : 'No offers'].filter(Boolean).join(' · ')}>
+      <PageHead crumbs={[{ label: dues ? 'Customers & dues' : 'Customers', to: '/billing/customers' }, { label: c.name || c.phoneDisplay }]} title={c.name || c.phoneDisplay} kicker={[c.name && c.phoneDisplay, c.priceLevel === 'wholesale' && `${settings.wholesaleLabel} prices`, c.promoOptIn ? 'Gets offers' : 'No offers'].filter(Boolean).join(' · ')}>
         <a className="btn-secondary" href={`https://wa.me/${c.phone}`} target="_blank" rel="noreferrer"><WhatsAppIcon size={15} /> Chat</a>
         {manage && <button type="button" className="btn-secondary" onClick={() => setModal('edit')}><EditIcon size={15} /> Edit</button>}
-        <button type="button" className="btn qv-gold" onClick={() => setModal('pay')}><RupeeIcon size={15} /> Take payment</button>
+        {dues && <button type="button" className="btn qv-gold" onClick={() => setModal('pay')}><RupeeIcon size={15} /> Take payment</button>}
       </PageHead>
-      {msg && <div className="qv-toast ok" role="status">{msg}</div>}
 
       <div className="card qv-stats">
-        <Stat label={c.balancePaise < 0 ? 'Advance with you' : 'Owes you'} value={formatRupees(Math.abs(c.balancePaise))} tone={c.balancePaise > 0 ? 'amber' : c.balancePaise < 0 ? 'green' : null} sub={c.lastReminderAt ? `Reminded ${formatWhen(c.lastReminderAt)}` : null} />
+        {dues && <Stat label={c.balancePaise < 0 ? 'Advance with you' : 'Owes you'} value={formatRupees(Math.abs(c.balancePaise))} tone={c.balancePaise > 0 ? 'amber' : c.balancePaise < 0 ? 'green' : null} sub={c.lastReminderAt ? `Reminded ${formatWhen(c.lastReminderAt)}` : null} />}
         <Stat label="Bills" value={c.billCount} />
         <Stat label="Spent" value={formatRupees(c.totalSpentPaise)} />
         <Stat label="Last bill" value={c.lastBillAt ? formatWhen(c.lastBillAt) : '—'} />
-        {c.balancePaise > 0 && c.reminderUrl && (
+        {dues && c.balancePaise > 0 && c.reminderUrl && (
           <div className="qv-stat-action"><button type="button" className="btn wa" onClick={() => void remind()}><WhatsAppIcon size={15} /> Send reminder</button></div>
         )}
       </div>
@@ -90,7 +92,7 @@ export default function Customer() {
                     <Link to={`/billing/bills/${x.id}`}>Bill {x.billNo}</Link>
                     <small className="qv-muted"> · {x.itemCount} {x.itemCount === 1 ? 'item' : 'items'} · {MODE_LABEL[x.paymentMode]}</small>
                     {x.cancelledAt && <span className="badge red"> Cancelled</span>}
-                    {x.duePaise > 0 && !x.cancelledAt && <span className="badge amber">{formatRupees(x.duePaise)} on credit</span>}
+                    {dues && x.duePaise > 0 && !x.cancelledAt && <span className="badge amber">{formatRupees(x.duePaise)} on credit</span>}
                   </td>
                   <td className={`n b${x.cancelledAt ? ' struck' : ''}`}>{formatRupees(x.totalPaise - (x.returnedPaise || 0))}</td>
                   <td className="n qv-muted">{x.paymentMode === 'credit' ? formatRupees(x.totalPaise - (x.returnedPaise || 0) - x.duePaise) : formatRupees(x.totalPaise - (x.returnedPaise || 0))}</td>
@@ -118,7 +120,7 @@ export default function Customer() {
           onSave={async (body) => {
             const res = await shopApi(biz._id, `/customers/${c.id}/payments`, { method: 'POST', body });
             setModal(null);
-            setMsg(`${formatRupees(Math.round(body.amountRupees * 100))} received. ${res.customer.balancePaise > 0 ? `Still owes ${formatRupees(res.customer.balancePaise)}.` : 'All paid.'}`);
+            toast(`${formatRupees(Math.round(body.amountRupees * 100))} received. ${res.customer.balancePaise > 0 ? `Still owes ${formatRupees(res.customer.balancePaise)}.` : 'All paid.'}`);
             refresh();
           }}
         />
@@ -130,6 +132,7 @@ export default function Customer() {
           onClose={() => setModal(null)}
           onSave={async (body) => {
             await shopApi(biz._id, `/customers/${c.id}`, { method: 'PATCH', body });
+            toast('Customer details saved.');
             setModal(null);
             refresh();
           }}

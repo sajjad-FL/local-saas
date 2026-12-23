@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
+import { toast } from '../../toast.jsx';
 import { confirmAction } from '../../confirm.jsx';
 import { PrinterIcon, DownloadIcon, WhatsAppIcon, LinkIcon, PlusIcon, ChevronIcon, Loader, CheckCircleIcon, ClockIcon, AlertIcon } from '../../ui.jsx';
-import { shopApi, receiptHtml, printHtml, formatRupees, paymentLabel, prettyPhone, normalizeWhatsApp, laterTab, lineQtyLabel, qtyLabel, MODE_LABEL } from '../../billing/lib.js';
+import { shopApi, receiptHtml, printHtml, formatRupees, paymentLabel, prettyPhone, normalizeWhatsApp, addNumberAndSend, lineQtyLabel, qtyLabel, MODE_LABEL } from '../../billing/lib.js';
 import { Modal, Seg } from '../../billing/parts.jsx';
 import '../../billing/billing.css';
 
@@ -22,7 +23,6 @@ export default function Bill() {
   const { data: settings } = useQuery({ queryKey: ['qv-settings', biz._id], queryFn: () => shopApi(biz._id, '/settings').then((r) => r.settings) });
   const { data: bill, error } = useQuery({ queryKey: ['qv-bill', biz._id, id], queryFn: () => shopApi(biz._id, `/bills/${id}`).then((r) => r.bill) });
   const [busy, setBusy] = useState(null);
-  const [msg, setMsg] = useState(null);
   const [customerOpen, setCustomerOpen] = useState(false);
   const [returnOpen, setReturnOpen] = useState(false);
   const level = settings?.access?.level ?? 0;
@@ -58,7 +58,7 @@ export default function Bill() {
   async function copyLink() {
     try {
       await navigator.clipboard.writeText(bill.shareUrl);
-      setMsg('Bill link copied.');
+      toast('Bill link copied.');
     } catch {
       window.prompt('Copy the bill link:', bill.shareUrl);
     }
@@ -78,9 +78,9 @@ export default function Bill() {
       const next = await shopApi(biz._id, `/bills/${bill.id}/cancel`, { method: 'POST' });
       setBill(next.bill);
       queryClient.invalidateQueries({ queryKey: ['qv-products', biz._id] });
-      setMsg('Bill cancelled. Its items are back in stock.');
+      toast('Bill cancelled. Its items are back in stock.');
     } catch (e) {
-      setMsg(e.message || 'Could not cancel the bill');
+      toast.error(e.message || 'Could not cancel the bill.');
     } finally {
       setBusy(null);
     }
@@ -104,7 +104,7 @@ export default function Bill() {
             <StatusIcon size={22} />
             <div>
               <b>
-                {cancelled ? 'Cancelled' : bill.duePaise > 0 ? `${formatRupees(bill.duePaise)} to pay later` : `Paid ${formatRupees(bill.totalPaise - bill.returnedPaise)} by ${paymentLabel(bill.paymentMode)}`}
+                {cancelled ? 'Cancelled' : bill.duePaise > 0 ? `${formatRupees(bill.duePaise)} to pay later` : `Paid ${formatRupees(bill.totalPaise - bill.returnedPaise)}${settings.shopKind === 'restaurant' ? '' : ` by ${paymentLabel(bill.paymentMode)}`}`}
               </b>
               <small>{order ? `${order} · ` : ''}{when(bill.soldAt)}{bill.cashierName ? ` · ${bill.cashierName}` : ''}{bill.sentAt ? ' · sent on WhatsApp' : ''}</small>
             </div>
@@ -115,7 +115,6 @@ export default function Bill() {
               <b>Stock was short.</b> {shortStock.map((s) => `${s.name}: sold ${s.sold}, only ${s.hadInStock} in stock`).join('; ')}. Stock is now 0 for these: count them and correct it in the app.
             </div>
           )}
-          {msg && <div className="qv-toast ok" role="status">{msg}</div>}
 
           <div className="card qv-side-card">
             <div className="qv-cust-row">
@@ -161,7 +160,8 @@ export default function Bill() {
               {busy === 'cancel' ? 'Cancelling…' : 'Cancel bill'}
             </button>
           )}
-          {bill.items.some((l) => l.qty - l.returnedQty > 0) && !cancelled && level >= 2 && (
+          {/* Restaurants don't take food back: a wrong bill is cancelled instead. */}
+          {settings?.shopKind !== 'restaurant' && bill.items.some((l) => l.qty - l.returnedQty > 0) && !cancelled && level >= 2 && (
             <button type="button" className="btn-secondary" onClick={() => setReturnOpen(true)}>Return items</button>
           )}
           {bill.returns?.length > 0 && (
@@ -187,36 +187,21 @@ export default function Bill() {
             setBill(res.bill);
             setReturnOpen(false);
             queryClient.invalidateQueries({ queryKey: ['qv-products', biz._id] });
-            setMsg(`Return saved. ${body.refundMode === 'credit' ? `${formatRupees(res.refundPaise)} taken off what they owe.` : `Give back ${formatRupees(res.refundPaise)} (${MODE_LABEL[body.refundMode]}).`}`);
+            toast(`Return saved. ${body.refundMode === 'credit' ? `${formatRupees(res.refundPaise)} taken off what they owe.` : `Give back ${formatRupees(res.refundPaise)} (${MODE_LABEL[body.refundMode]}).`}`);
           }}
         />
       )}
       {customerOpen && (
         <AddCustomer
           onClose={() => setCustomerOpen(false)}
-          onSave={async (phone, name, optIn) => {
-            const tab = laterTab();
-            try {
-              const next = await shopApi(biz._id, `/bills/${bill.id}/customer`, { method: 'POST', body: { phone, name: name || undefined, promoOptIn: optIn } });
-              setBill(next.bill);
-              setCustomerOpen(false);
-              if (next.bill.whatsappUrl) {
-                tab.go(next.bill.whatsappUrl);
-                const sent = await shopApi(biz._id, `/bills/${bill.id}/sent`, { method: 'POST' }).catch(() => null);
-                if (sent?.bill) setBill(sent.bill);
-              } else tab.close();
-            } catch (e) {
-              tab.close();
-              throw e;
-            }
-          }}
+          onSave={(phone, name, promoOptIn) => addNumberAndSend(biz._id, bill.id, { phone, name, promoOptIn }, (next) => { setBill(next); setCustomerOpen(false); })}
         />
       )}
     </div>
   );
 }
 
-function AddCustomer({ onClose, onSave }) {
+export function AddCustomer({ onClose, onSave }) {
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
   const [optIn, setOptIn] = useState(true);

@@ -5,9 +5,10 @@ import { Link, matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'framer-motion';
 import { api, rupees, waLink } from '../api.js';
+import { toast } from '../toast.jsx';
 import {
   Avatar, ShieldIcon, SearchIcon, XIcon, PhoneIcon, WhatsAppIcon, CopyIcon, LogOutIcon,
-  PauseIcon, PlayIcon, ChevronIcon, PlusIcon, EyeIcon, CheckIcon, DownloadIcon, PrinterIcon, LinkIcon, EditIcon, AlertCircleIcon, BuildingIcon, BIZ_TYPES,
+  PauseIcon, PlayIcon, ChevronIcon, PlusIcon, EyeIcon, DownloadIcon, PrinterIcon, LinkIcon, EditIcon, AlertCircleIcon, BuildingIcon, BIZ_TYPES,
   Loader,
 } from '../ui.jsx';
 
@@ -95,12 +96,9 @@ const ago = (days) => (days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days
 export default function AdminPanel({ me, onLogout, hasBusiness }) {
   const [tab, setTab] = useState('overview');
   const [openBiz, setOpenBiz] = useState(null);
-  const [toast, setToast] = useState(null);
   const location = useLocation();
   const navigate = useNavigate();
   const editId = matchPath('/admin/businesses/:id', location.pathname)?.params.id;
-  const notify = (text) => setToast({ text, at: Date.now() });
-  useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
   const backToList = () => { setTab('businesses'); navigate('/admin'); };
 
   return (
@@ -119,7 +117,7 @@ export default function AdminPanel({ me, onLogout, hasBusiness }) {
         </div>
       </header>
 
-      {editId && <main className="admin-main"><EditBusiness key={editId} id={editId} onBack={backToList} notify={notify} /></main>}
+      {editId && <main className="admin-main"><EditBusiness key={editId} id={editId} onBack={backToList} notify={toast} /></main>}
 
       {/* kept mounted while editing so the list keeps its search, filters and sort */}
       <main className="admin-main" hidden={!!editId}>
@@ -136,14 +134,7 @@ export default function AdminPanel({ me, onLogout, hasBusiness }) {
       </main>
 
       <AnimatePresence>
-        {openBiz && !editId && <BusinessDetail id={openBiz} onClose={() => setOpenBiz(null)} notify={notify} />}
-      </AnimatePresence>
-      <AnimatePresence>
-        {toast && (
-          <motion.div key={toast.at} className="admin-toast" role="status" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }}>
-            <span className="admin-toast-tick"><CheckIcon size={14} /></span>{toast.text}
-          </motion.div>
-        )}
+        {openBiz && !editId && <BusinessDetail id={openBiz} onClose={() => setOpenBiz(null)} notify={toast} />}
       </AnimatePresence>
     </div>
   );
@@ -184,6 +175,7 @@ function Overview({ onOpen }) {
 function AddonSwitch({ businessId, addon, enabled, onTurnOn }) {
   const qc = useQueryClient();
   const toggle = useMutation({
+    meta: { done: enabled ? 'Turned off.' : 'Turned on.', fail: true },
     mutationFn: () => api(`/admin/businesses/${businessId}/addons`, { method: 'POST', body: { [addon]: !enabled } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin'] }),
   });
@@ -871,7 +863,7 @@ function BusinessDetail({ id, onClose, notify }) {
   const [loginDlg, setLoginDlg] = useState(false);
   const { data: b } = useQuery({ queryKey: ['admin', 'business', id], queryFn: () => api(`/admin/businesses/${id}`) });
   const refresh = () => qc.invalidateQueries({ queryKey: ['admin'] });
-  const saveNote = useMutation({ mutationFn: () => api(`/admin/businesses/${id}/note`, { method: 'PUT', body: { note } }), onSuccess: () => { setNote(null); refresh(); } });
+  const saveNote = useMutation({ meta: { done: 'Note saved.', fail: true }, mutationFn: () => api(`/admin/businesses/${id}/note`, { method: 'PUT', body: { note } }), onSuccess: () => { setNote(null); refresh(); } });
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -1007,6 +999,7 @@ function OwnerLoginDialog({ biz, onClose, notify }) {
   const pwError = pwMode === 'type' && password && password.length < 6 ? 'At least 6 characters.' : '';
   const canSetPw = pwMode === 'temp' || (password.length >= 6 && password.length <= 100);
   const savePw = useMutation({
+    meta: { done: 'Password changed.' },
     mutationFn: () => api(`/admin/owners/${owner._id}/reset-password`, {
       method: 'POST',
       body: pwMode === 'type' ? { password, mustChange } : {},
@@ -1200,10 +1193,11 @@ function Owners() {
   const [creating, setCreating] = useState(false);
   const { data: list } = useQuery({ queryKey: ['admin', 'owners', q], queryFn: () => api(`/admin/owners?q=${encodeURIComponent(q)}`), placeholderData: (p) => p });
   const refresh = () => qc.invalidateQueries({ queryKey: ['admin'] });
-  const pause = useMutation({ mutationFn: ({ id, reason }) => api(`/admin/owners/${id}/suspend`, { method: 'POST', body: { reason } }), onSuccess: () => { setPausing(null); refresh(); } });
-  const resume = useMutation({ mutationFn: (id) => api(`/admin/owners/${id}/resume`, { method: 'POST' }), onSuccess: refresh });
-  const toggleWrite = useMutation({ mutationFn: ({ id, enabled, reason }) => api(`/admin/owners/${id}/write`, { method: 'POST', body: { enabled, reason: reason || 'Platform fee pending' } }), onSuccess: () => { setViewOnlyFor(null); refresh(); } });
+  const pause = useMutation({ meta: { done: 'Owner paused.' }, mutationFn: ({ id, reason }) => api(`/admin/owners/${id}/suspend`, { method: 'POST', body: { reason } }), onSuccess: () => { setPausing(null); refresh(); } });
+  const resume = useMutation({ meta: { done: 'Owner resumed.', fail: true }, mutationFn: (id) => api(`/admin/owners/${id}/resume`, { method: 'POST' }), onSuccess: refresh });
+  const toggleWrite = useMutation({ meta: { done: (_, v) => (v.enabled ? 'Writes allowed.' : 'Owner is now view-only.') }, mutationFn: ({ id, enabled, reason }) => api(`/admin/owners/${id}/write`, { method: 'POST', body: { enabled, reason: reason || 'Platform fee pending' } }), onSuccess: () => { setViewOnlyFor(null); refresh(); } });
   const reset = useMutation({
+    meta: { done: 'New password made.' },
     mutationFn: (o) => api(`/admin/owners/${o._id}/reset-password`, { method: 'POST' }),
     onSuccess: (d, o) => { setResetFor(null); setCopied(false); setTemp({ owner: o, password: d.tempPassword }); refresh(); },
   });
@@ -1304,7 +1298,7 @@ function Owners() {
 function NewAccountDialog({ onClose, onCreated }) {
   const [f, setF] = useState({ name: '', phone: '', businessName: '', type: 'shop', addons: {}, shopKind: 'general' });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const create = useMutation({ mutationFn: () => api('/admin/owners', { method: 'POST', body: f }), onSuccess: onCreated });
+  const create = useMutation({ meta: { done: 'Account created.' }, mutationFn: () => api('/admin/owners', { method: 'POST', body: f }), onSuccess: onCreated });
   return (
     <div className="modal-overlay" onClick={onClose}>
       <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }} className="modal-content" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>

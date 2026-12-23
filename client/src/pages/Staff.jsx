@@ -158,6 +158,7 @@ function StaffActions({ s, outletText, onEdit, card }) {
   const [temp, setTemp] = useState(null);
   const [copied, setCopied] = useState(false);
   const newPassword = useMutation({
+    meta: { done: 'New password made. Share it with them.' },
     mutationFn: () => api(`/staff/${s._id}/new-password`, { method: 'POST' }),
     onSuccess: (d) => { setCopied(false); setTemp(d.tempPassword); qc.invalidateQueries({ queryKey: ['staff-all'] }); },
   });
@@ -169,6 +170,7 @@ function StaffActions({ s, outletText, onEdit, card }) {
     })) newPassword.mutate();
   };
   const remove = useMutation({
+    meta: { done: `${s.name} removed.` },
     mutationFn: () => api(`/staff/${s._id}`, { method: 'DELETE' }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['staff-all'] }); qc.invalidateQueries({ queryKey: ['outlets'] }); },
   });
@@ -235,6 +237,7 @@ function StaffModal({ row, outlets, current, onClose }) {
   const ready = (row || digits.length === 10) && chosen.length > 0;
 
   const save = useMutation({
+    meta: { done: row ? 'Changes saved.' : `${form.name} added.` },
     mutationFn: () => {
       const body = { name: form.name, level: form.level, allOutlets: form.allOutlets, businessIds: form.allOutlets ? [] : form.businessIds };
       return row ? api(`/staff/${row._id}`, { method: 'PATCH', body }) : api('/staff', { method: 'POST', body: { ...body, phone: digits } });

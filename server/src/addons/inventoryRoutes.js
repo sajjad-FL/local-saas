@@ -191,6 +191,13 @@ async function productFields(req, partial) {
     out.stockQty = 0;
     out.reorderLevel = 0;
   }
+  if (b.kgPriceRupees !== undefined) out.kgPricePaise = rupeesToPaise(b.kgPriceRupees, 'price for 1 kg', { optional: true });
+  if (b.kgCostRupees !== undefined) out.kgCostPaise = rupeesToPaise(b.kgCostRupees, 'cost for 1 kg', { optional: true });
+  // A second price by weight is only for dishes sold by the piece: counted stock can't be taken in both.
+  if (unit !== 'pcs' || (out.kind ?? (partial ? req.productKind : 'goods')) !== 'service') {
+    out.kgPricePaise = null;
+    out.kgCostPaise = null;
+  } else if (out.kgPricePaise === null) out.kgCostPaise = null;
   const imageUrl = await resolveImage(req, b);
   if (imageUrl !== undefined) out.imageUrl = imageUrl;
   return out;

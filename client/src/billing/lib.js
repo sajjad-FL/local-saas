@@ -153,6 +153,7 @@ export function stockMessage(product, left) {
 /** A catalog line's price for this customer: wholesale when they buy at trade prices and one is set. */
 export function priceFor(item, level = 'retail') {
   if (item.priceEdited || !item.product) return item.pricePaise;
+  if (item.byKg) return item.product.kgPricePaise ?? item.pricePaise;
   const pack = findPack(item.product, item.packName);
   const retail = pack ? pack.pricePaise : item.product.pricePaise;
   const trade = pack ? pack.wholesalePricePaise : item.product.wholesalePricePaise;
@@ -183,6 +184,14 @@ export const lineBatchText = (batches) => (batches ?? []).map((b) => `Batch ${b.
 export { shopProfile, unitChoices, cap } from './shopKind.js';
 
 // ---------- the cart ----------
+
+/** A dish with a price for one piece and a price for 1 kg. */
+/** Menu sections in the order the shop dragged them into; ones it never placed keep their order, after the rest. */
+export function orderSections(names, saved = []) {
+  const at = (n) => (saved.includes(n) ? saved.indexOf(n) : saved.length);
+  return [...names].sort((a, b) => at(a) - at(b));
+}
+export const soldBothWays = (p) => p.unit === 'pcs' && isService(p) && p.kgPricePaise != null;
 
 const itemKey = (barcode, packName) => (packName ? `${barcode}#${packName}` : barcode);
 let quickSeq = 0;
@@ -225,9 +234,10 @@ export function useCart(storageKey = null) {
   const stockLeft = useCallback((product) => (isService(product) ? Infinity : roundQty(product.stockQty - inCart(product.id))), [inCart]);
 
   /** Adds the product (or one of its packs). Returns the new qty, or 0 when there isn't enough stock. */
-  const addProduct = useCallback((product, packName = null, qtyIn) => {
+  /** byKg: sell by weight a dish that also has a price for one piece; it gets its own line. */
+  const addProduct = useCallback((product, packName = null, qtyIn, byKg = false) => {
     const pack = findPack(product, packName);
-    const key = itemKey(product.barcode, pack?.name);
+    const key = byKg ? `${product.barcode}~kg` : itemKey(product.barcode, pack?.name);
     const prev = live.current;
     const idx = prev.findIndex((p) => p.key === key);
     const left = stockLeft(product);
@@ -238,14 +248,14 @@ export function useCart(storageKey = null) {
       if (loose && left > 0) add = roundQty(left);
       else return 0;
     }
-    const price = pack ? pack.pricePaise : product.pricePaise;
+    const price = pack ? pack.pricePaise : byKg ? product.kgPricePaise : product.pricePaise;
     if (idx >= 0) {
       const line = prev[idx];
       const next = { ...line, product, qty: roundQty(line.qty + add), ...(line.priceEdited ? {} : { pricePaise: price }) };
       commit([next, ...prev.filter((_, i) => i !== idx)]);
       return next.qty;
     }
-    commit([{ key, barcode: product.barcode, name: product.name, pricePaise: price, productId: product.id, product, packName: pack?.name, unit: pack ? 'pcs' : product.unit, qty: add }, ...prev]);
+    commit([{ key, barcode: product.barcode, name: product.name, pricePaise: price, productId: product.id, product, packName: pack?.name, unit: pack ? 'pcs' : byKg ? 'kg' : product.unit, ...(byKg ? { byKg } : {}), qty: add }, ...prev]);
     return add;
   }, [commit, stockLeft]);
 
@@ -358,6 +368,23 @@ export function receiptHtml(bill, settings, mode = 'print') {
   return mode === 'print' && settings.shopKind === 'restaurant' ? html.replace('</body>', `${orderSlipBlock(shop, iBill, { paper })}</body>`) : html;
 }
 
+/**
+ * Receipts ([data-roll], 58 or 80 mm) ask the print window for roll-size paper, as long as the longest
+ * slip; without this the browser lays them out on A4. Never wider than long: browsers turn that sideways.
+ * No page margin (the slips carry their own space): browsers print the date and web address in it.
+ */
+function setRollPage(doc, frame) {
+  const slips = [...doc.querySelectorAll('[data-roll]')];
+  if (!slips.length) return;
+  const width = Number(slips[0].dataset.roll);
+  frame.style.width = `${width}mm`;
+  const style = doc.createElement('style');
+  style.textContent = '[data-roll]{padding:3mm 0!important}';
+  doc.head.appendChild(style);
+  const longest = Math.max(...slips.map((el) => el.getBoundingClientRect().height)) * (25.4 / 96);
+  style.textContent += `@page{size:${width}mm ${Math.max(width + 1, Math.ceil(longest) + 3)}mm;margin:0}`;
+}
+
 /** Prints a whole HTML page through a hidden frame (the browser's print window opens). */
 export function printHtml(html) {
   const frame = document.createElement('iframe');
@@ -369,6 +396,7 @@ export function printHtml(html) {
   doc.write(html);
   doc.close();
   const go = () => {
+    setRollPage(doc, frame);
     frame.contentWindow.focus();
     frame.contentWindow.print();
     setTimeout(() => frame.remove(), 60000);
@@ -387,6 +415,22 @@ export function laterTab() {
     },
     close() { if (w && !w.closed) w.close(); },
   };
+}
+
+/** Puts a customer's number on a bill, then opens WhatsApp with it. onBill gets the bill after each step. */
+export async function addNumberAndSend(bizId, billId, { phone, name, promoOptIn }, onBill) {
+  const tab = laterTab();
+  try {
+    const { bill } = await shopApi(bizId, `/bills/${billId}/customer`, { method: 'POST', body: { phone, name: name || undefined, promoOptIn } });
+    onBill(bill);
+    if (!bill.whatsappUrl) { tab.close(); return; }
+    tab.go(bill.whatsappUrl);
+    const sent = await shopApi(bizId, `/bills/${billId}/sent`, { method: 'POST' }).catch(() => null);
+    if (sent?.bill) onBill(sent.bill);
+  } catch (e) {
+    tab.close();
+    throw e;
+  }
 }
 
 export const formatWhen = (iso) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });

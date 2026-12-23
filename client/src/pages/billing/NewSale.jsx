@@ -3,14 +3,19 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import QRCode from 'qrcode';
 import { useBiz } from '../../contexts.js';
+import { toast } from '../../toast.jsx';
+import { isBillingShop } from '../../wording.js';
 import { confirmAction } from '../../confirm.jsx';
-import { PlusIcon, SearchIcon, XIcon, WhatsAppIcon, CheckIcon, PrinterIcon, Loader } from '../../ui.jsx';
+import { PlusIcon, SearchIcon, XIcon, WhatsAppIcon, CheckIcon, PrinterIcon, RupeeIcon, Loader } from '../../ui.jsx';
+import ExpenseButton from '../../billing/ExpenseButton.jsx';
 import {
   shopApi, loadAllProducts, useCart, searchProducts, barcodeKey, stockMessage, isOut, isLow, isService, neverStocked,
   formatRupees, parseRupeesInput, qtyLabel, perUnit, billTotals, priceFor, findPack, packLabel, normalizeWhatsApp,
-  upiLink, shopProfile, sellOrder, isExpiredIso, laterTab, roundQty,
+  upiLink, shopProfile, sellOrder, isExpiredIso, laterTab, roundQty, soldBothWays, orderSections,
 } from '../../billing/lib.js';
-import { Modal, Seg } from '../../billing/parts.jsx';
+import { Modal, Seg, takesDues, canManage } from '../../billing/parts.jsx';
+import HowMuch from '../../billing/HowMuch.jsx';
+import { useSectionMover, Dots } from '../../billing/SectionMover.jsx';
 import '../../billing/billing.css';
 
 export { Modal };
@@ -42,15 +47,8 @@ export default function NewSale() {
   // ----- finding items -----
   const [q, setQ] = useState('');
   const [category, setCategory] = useState(null);
-  const [toast, setToast] = useState(null);
   const searchRef = useRef(null);
-  const toastTimer = useRef(null);
-  const say = (text, tone = 'warn') => {
-    clearTimeout(toastTimer.current);
-    setToast({ text, tone });
-    toastTimer.current = setTimeout(() => setToast(null), 3500);
-  };
-  useEffect(() => () => clearTimeout(toastTimer.current), []);
+  const say = (text, tone = 'warn') => toast(text, tone);
 
   // Back from adding a scanned barcode as a new product: bring saved lines up to date, then put
   // the new product in the cart, once.
@@ -68,20 +66,40 @@ export default function NewSale() {
     else say(stockMessage(p, cart.stockLeft(p)));
   }, [products]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const categories = useMemo(() => {
+  // Every section: in the order the shop dragged them into, else the ones with the most dishes first.
+  const allSections = useMemo(() => {
     const counts = new Map();
     for (const p of products ?? []) if (p.category) counts.set(p.category, (counts.get(p.category) ?? 0) + 1);
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([c]) => c);
-  }, [products]);
+    const names = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+    if (!counts.has('Other') && products?.some((p) => !p.category)) names.push('Other');
+    return orderSections(names, settings?.sectionOrder);
+  }, [products, settings?.sectionOrder]);
+  const categories = useMemo(() => allSections.filter((c) => c !== 'Other' || products.some((p) => p.category === c)).slice(0, 12), [allSections, products]);
+  const mover = useSectionMover(biz, allSections);
   const shown = useMemo(() => {
     const list = category ? (products ?? []).filter((p) => p.category === category) : products ?? [];
-    const found = searchProducts(list, q, 60);
+    const found = searchProducts(list, q, profile.menu ? 1000 : 60); // a menu card shows every dish
     // with nothing typed: favourites first, then the rest by name
     return q ? found : [...found].sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite) || a.name.localeCompare(b.name));
-  }, [products, q, category]);
+  }, [products, q, category, profile.menu]);
+  // A menu card: dishes under their section.
+  const sections = useMemo(() => {
+    if (!profile.menu) return [];
+    const by = new Map(allSections.map((c) => [c, []]));
+    for (const p of shown) {
+      const c = p.category || 'Other';
+      if (!by.has(c)) by.set(c, []);
+      by.get(c).push(p);
+    }
+    return [...by.entries()].filter(([, list]) => list.length);
+  }, [shown, allSections, profile.menu]);
 
   const add = (p, packName = null) => {
     if (!canBill) return say('Your access is see-only. Ask the shop owner to let you make bills.');
+    // Has a piece price and a kg price: ask which.
+    if (!packName && soldBothWays(p)) return setWeigh(p);
+    // Sweets sold by the kg on a menu: ask how much first.
+    if (profile.menu && p.unit === 'kg' && !packName && p.pricePaise > 0 && cart.stockLeft(p) > 0) return setWeigh(p);
     const n = cart.addProduct(p, packName);
     if (!n) say(stockMessage(p, cart.stockLeft(p)));
   };
@@ -118,6 +136,7 @@ export default function NewSale() {
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'F2') { e.preventDefault(); searchRef.current?.focus(); }
+      if (document.querySelector('.modal-overlay')) return; // a popup is open: the keys belong to it
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveRef.current?.(); }
     };
     window.addEventListener('keydown', onKey);
@@ -136,13 +155,15 @@ export default function NewSale() {
   const [paidMode, setPaidMode] = useState('cash');
   const [discount, setDiscount] = useState('');
   const [orderType, setOrderType] = useState('dinein');
-  const [tableNo, setTableNo] = useState('');
+  const [custOpen, setCustOpen] = useState(false);
+  const [discOpen, setDiscOpen] = useState(false);
   const [printAfter, setPrintAfter] = useState(() => localStorage.getItem(PRINT_KEY) === '1');
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(null); // 'save' | 'send'
   const [askPaid, setAskPaid] = useState(null); // UPI without the QR: 'save' | 'send'
   const [qrOpen, setQrOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [weigh, setWeigh] = useState(null); // the sweet being weighed
 
   // One id per bill being made: a retry after a dropped connection returns the same bill, never a second one.
   const newId = () => `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -166,10 +187,11 @@ export default function NewSale() {
   // A changed cart, customer, discount or payment is a different bill.
   useEffect(() => { billId.current = newId(); }, [cart.items, phone, discount, mode, paidNow]);
 
-  const creditOn = !!settings?.creditEnabled;
+  const creditOn = !!settings?.creditEnabled && takesDues(biz);
   const wholesaleOn = !!settings?.wholesaleEnabled;
   const tradeLabel = settings?.wholesaleLabel || 'Wholesale';
   const shownName = name || known?.name || '';
+  const offersOn = !isBillingShop(biz); // no Offers page: don't ask, and don't save a yes nobody gave
   const shownOptIn = optIn ?? (known ? !!known.promoOptIn : true);
   const priceLevel = wholesaleOn && waNumber && (trade ?? known?.priceLevel === 'wholesale') ? 'wholesale' : 'retail';
   const items = useMemo(() => cart.items.map((i) => ({ ...i, pricePaise: priceFor(i, priceLevel) })), [cart.items, priceLevel]);
@@ -226,11 +248,11 @@ export default function NewSale() {
             ? { productId: i.productId, qty: i.qty, ...(i.packName ? { pack: i.packName } : {}), name: i.name, unit: i.unit, priceRupees: i.pricePaise / 100 }
             : { name: i.name, unit: i.unit, qty: i.qty, priceRupees: i.pricePaise / 100 },
         ),
-        customer: waNumber ? { phone: waNumber, name: shownName.trim() || undefined, promoOptIn: shownOptIn, ...(wholesaleOn && trade !== null ? { priceLevel } : {}) } : undefined,
+        customer: waNumber ? { phone: waNumber, name: shownName.trim() || undefined, promoOptIn: offersOn ? shownOptIn : undefined, ...(wholesaleOn && trade !== null ? { priceLevel } : {}) } : undefined,
         discountRupees: totals.discountPaise > 0 ? totals.discountPaise / 100 : undefined,
         paymentMode: finalMode,
         ...(finalMode === 'credit' ? { paidRupees: paidNowPaise / 100, paidMode } : {}),
-        ...(profile.menu ? { orderType, ...(orderType === 'dinein' && tableNo.trim() ? { tableNo: tableNo.trim().slice(0, 12) } : {}) } : {}),
+        ...(profile.menu ? { orderType } : {}),
         clientId: billId.current,
       };
       const res = await shopApi(biz._id, '/bills', { method: 'POST', body });
@@ -240,10 +262,10 @@ export default function NewSale() {
       } else tab?.close();
       billId.current = newId();
       cart.clear();
-      setPhone(''); setName(''); setOptIn(null); setTrade(null); setDiscount(''); setPaidNow(''); setMode('cash'); setTableNo('');
+      setPhone(''); setName(''); setOptIn(null); setTrade(null); setDiscount(''); setPaidNow(''); setMode('cash'); setCustOpen(false); setDiscOpen(false);
       queryClient.invalidateQueries({ queryKey: ['qv-products', biz._id] });
       queryClient.invalidateQueries({ queryKey: ['qv-bills', biz._id] });
-      navigate(`/billing/bills/${res.bill.id}${printAfter ? '?print=1' : ''}`, { state: { stockShort: res.stockShort ?? [], justSaved: true } });
+      navigate(`/billing/bills/${res.bill.id}${autoPrint ? '?print=1' : ''}`, { state: { stockShort: res.stockShort ?? [], justSaved: true } });
     } catch (e) {
       tab?.close();
       setError(e.message || 'Could not save the bill');
@@ -253,21 +275,69 @@ export default function NewSale() {
       setQrOpen(false);
     }
   }
-  saveRef.current = () => { if (!saving && !askPaid && !qrOpen) void onSave(false); };
+  // Restaurants print every bill (the customer and the kitchen need paper), so there is no
+  // checkbox: the main button is Save & print. Other shops choose with the checkbox.
+  const autoPrint = !!profile.menu || printAfter;
+  saveRef.current = () => { if (!saving && !askPaid && !qrOpen && !weigh) void onSave(false); };
 
   if (loadError) return <div className="qv-empty card"><h2>Could not load your {profile.items}</h2><p>{loadError.message}</p></div>;
   if (isLoading || !settings) return <Loader label={`Loading your ${profile.items}`} />;
 
+  // a restaurant isn't asked how the customer paid: its bills are saved as cash
   const modes = [...PAID, ...(creditOn ? [{ key: 'credit', label: 'Credit' }] : [])];
 
+  const customerInfo = waNumber && (
+    <div className="qv-cust">
+      {lookingUp ? <span className="qv-muted">Checking…</span> : known ? (
+        <>
+          <span className="badge gray">Returning · {known.billCount} {known.billCount === 1 ? 'bill' : 'bills'}</span>
+          {known.balancePaise > 0 && <span className="badge amber">Owes {formatRupees(known.balancePaise)}</span>}
+        </>
+      ) : <span className="qv-muted">New customer, saved with this bill</span>}
+      {offersOn && <label className="qv-check"><input type="checkbox" checked={shownOptIn} onChange={(e) => setOptIn(e.target.checked)} /> Send offers on WhatsApp</label>}
+      {wholesaleOn && <label className="qv-check"><input type="checkbox" checked={priceLevel === 'wholesale'} onChange={(e) => setTrade(e.target.checked)} /> {tradeLabel} prices</label>}
+    </div>
+  );
+  const payInfo = (
+    <>
+      {mode === 'credit' && (
+        <div className="qv-row">
+          <input value={paidNow} onChange={(e) => setPaidNow(e.target.value)} placeholder="Paid now ₹ (optional)" inputMode="decimal" aria-label="Paid now" />
+          <Seg options={PAID} value={paidMode} onChange={setPaidMode} small />
+        </div>
+      )}
+      {mode === 'upi' && !settings.upiId && <p className="qv-muted qv-small">Add your UPI ID in the app’s Shop settings to show a QR with the amount.</p>}
+    </>
+  );
+  const totalBox = (
+    <div className="qv-total">
+      {totals.discountPaise > 0 && <small>{formatRupees(totals.subtotalPaise)} − {formatRupees(totals.discountPaise)}</small>}
+      <span>Total</span>
+      <b>{formatRupees(totals.totalPaise)}</b>
+    </div>
+  );
+  const showQr = () => { const p = validate(false); if (p) setError(p); else { setError(null); setQrOpen(true); } };
+  const pieces = items.reduce((n, i) => n + (i.unit === 'pcs' ? i.qty : 1), 0);
+  const looseLine = (p) => items.find((i) => i.productId === p.id && !i.packName && !!i.byKg === soldBothWays(p));
+  const closeWeigh = () => { setWeigh(null); searchRef.current?.focus(); };
+  // "3", or "3 + 0.5 kg" for a dish on the bill both ways
+  const inCart = (p) => {
+    const sum = (kg) => roundQty(items.reduce((n, i) => n + (i.productId === p.id && !!i.byKg === kg ? i.qty : 0), 0));
+    const [pieces, kg] = [sum(false), sum(true)];
+    return [pieces > 0 && qtyLabel(pieces), kg > 0 && qtyLabel(kg, 'kg')].filter(Boolean).join(' + ');
+  };
+
+  const canMove = canManage(settings) && sections.length > 1 && !q && !category;
+
   return (
-    <div className="qv-pos">
+    <div className={`qv-pos${profile.menu ? ' qv-menu' : ''}`}>
       <section className="qv-pick">
         <header className="qv-head">
           <div>
             <h1>New sale</h1>
-            <p className="qv-sub">{settings.shopName}{!canBill ? ' · see-only access' : ''}</p>
+            {profile.menu ? !canBill && <p className="qv-sub">See-only access</p> : <p className="qv-sub">{settings.shopName}{!canBill ? ' · see-only access' : ''}</p>}
           </div>
+          <ExpenseButton className="btn-secondary qv-expense" onSaved={() => searchRef.current?.focus()}><RupeeIcon size={15} /> Add expense</ExpenseButton>
         </header>
         <label className="qv-search">
           <SearchIcon size={18} />
@@ -277,10 +347,10 @@ export default function NewSale() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={onSearchKey}
-            placeholder={`Scan a barcode or type a ${profile.item} name…`}
+            placeholder={profile.menu ? 'Search a dish' : `Scan a barcode or type a ${profile.item} name…`}
             aria-label={`Find a ${profile.item}`}
           />
-          {q ? <button type="button" className="qv-icon-btn" aria-label="Clear search" onClick={() => { setQ(''); searchRef.current?.focus(); }}><XIcon size={16} /></button> : <span className="qv-kbd">Barcode gun works here</span>}
+          {q ? <button type="button" className="qv-icon-btn" aria-label="Clear search" onClick={() => { setQ(''); searchRef.current?.focus(); }}><XIcon size={16} /></button> : !profile.menu && <span className="qv-kbd">Barcode gun works here</span>}
         </label>
         <div className="qv-chips" role="tablist" aria-label="Categories">
           <button type="button" role="tab" aria-selected={!category} className={`qv-chip${!category ? ' on' : ''}`} onClick={() => setCategory(null)}>All</button>
@@ -289,15 +359,26 @@ export default function NewSale() {
           ))}
           <button type="button" className="qv-chip qv-chip-add" onClick={() => setQuickOpen(true)} disabled={!canBill}><PlusIcon size={14} /> Quick item</button>
         </div>
-        {toast && <div className={`qv-toast ${toast.tone}`} role="status">{toast.text}</div>}
         {!products?.length ? (
           <div className="qv-empty card">
             <h2>No {profile.items} yet</h2>
             <p>Add your {profile.items} in the QEVION app (Stock), or sell with + Quick item.</p>
           </div>
         ) : !shown.length ? (
-          <p className="qv-muted qv-pad">Nothing matches “{q}”. Press Enter on a barcode, or use + Quick item.</p>
-        ) : (
+          <p className="qv-muted qv-pad">Nothing matches “{q}”. {profile.menu ? 'Use' : 'Press Enter on a barcode, or use'} + Quick item.</p>
+        ) : profile.menu ? sections.map(([title, list]) => (
+          <div key={title}>
+            {canMove ? (
+              <div className="qv-section-head" title="Drag to move this section" {...mover.head(title)}>
+                <button type="button" aria-label={`Move ${title}. Drag, or press the up and down arrow keys`} {...mover.grip(title)}><Dots /></button>
+                <h2 className="qv-section-name">{title}</h2>
+              </div>
+            ) : <h2 className="qv-section-name">{title}</h2>}
+            <div className="qv-dishes">
+              {list.map((p) => <DishTile key={p.id} product={p} count={inCart(p)} onAdd={() => add(p)} />)}
+            </div>
+          </div>
+        )) : (
           <div className="qv-grid">
             {shown.map((p) => {
               const out = isOut(p) || neverStocked(p);
@@ -314,8 +395,48 @@ export default function NewSale() {
             })}
           </div>
         )}
+        {mover.list}
       </section>
 
+      {profile.menu ? (
+        <aside className="qv-cart" aria-label="Bill">
+          <div className="qv-order">
+            <Seg options={ORDER_TYPES} value={orderType} onChange={setOrderType} />
+          </div>
+          <div className="qv-rows">
+            {!items.length ? <p className="qv-muted qv-cart-empty">Tap a dish to add it to the bill.</p> : items.map((i) => <CartRow key={i.key} item={i} cart={cart} say={say} menu />)}
+            <div className="qv-extras">
+              {!discOpen && !discount && <button type="button" className="btn-link" onClick={() => setDiscOpen(true)}>Add discount</button>}
+              {items.length > 0 && <button type="button" className="btn-link qv-clear" onClick={cart.clear}>Clear all</button>}
+            </div>
+            {(custOpen || phone || name) && (
+              <div className="qv-row qv-extra">
+                <input autoFocus={custOpen} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="WhatsApp number" inputMode="tel" aria-label="Customer WhatsApp number" />
+                <input value={shownName} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Customer name" />
+                <button type="button" className="qv-icon-btn" aria-label="Remove customer" onClick={() => { setPhone(''); setName(''); setOptIn(null); setTrade(null); setCustOpen(false); }}><XIcon size={15} /></button>
+              </div>
+            )}
+            {customerInfo}
+            {(discOpen || discount) && (
+              <div className="qv-row qv-extra">
+                <input autoFocus={discOpen} value={discount} onChange={(e) => setDiscount(e.target.value)} placeholder="Discount ₹" inputMode="decimal" aria-label="Discount" />
+                <button type="button" className="qv-icon-btn" aria-label="Remove discount" onClick={() => { setDiscount(''); setDiscOpen(false); }}><XIcon size={15} /></button>
+              </div>
+            )}
+          </div>
+          <div className="qv-pay">
+            <div className="qv-sum">
+              <span className="qv-muted">Total{pieces > 0 ? `, ${qtyLabel(pieces)} ${pieces === 1 ? 'item' : 'items'}` : ''}</span>
+              {totalBox}
+            </div>
+            {error && <div className="qv-error" role="alert">{error}</div>}
+            <div className="qv-go">
+              <button type="button" className="btn" onClick={() => void onSave(false)} disabled={!!saving || !items.length} title="Ctrl+Enter">{saving === 'save' ? 'Saving…' : 'Save and print'}</button>
+              <button type="button" className="btn wa" aria-label="Save and send on WhatsApp" title="Save and send on WhatsApp" onClick={() => { if (!waNumber) setCustOpen(true); void onSave(true); }} disabled={!!saving || !items.length}><WhatsAppIcon size={18} /></button>
+            </div>
+          </div>
+        </aside>
+      ) : (
       <aside className="qv-cart" aria-label="Cart">
         <div className="qv-cart-head">
           <h2>Cart</h2>
@@ -329,52 +450,25 @@ export default function NewSale() {
         </div>
 
         <div className="qv-pay">
-          {profile.menu && (
-            <div className="qv-row">
-              <Seg options={ORDER_TYPES} value={orderType} onChange={setOrderType} />
-              {orderType === 'dinein' && <input className="qv-tableno" value={tableNo} onChange={(e) => setTableNo(e.target.value)} placeholder="Table" maxLength={12} aria-label="Table no." />}
-            </div>
-          )}
           <div className="qv-row">
             <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="WhatsApp number (optional)" inputMode="tel" aria-label="Customer WhatsApp number" />
             <input value={shownName} onChange={(e) => setName(e.target.value)} placeholder="Name (optional)" aria-label="Customer name" />
           </div>
-          {waNumber && (
-            <div className="qv-cust">
-              {lookingUp ? <span className="qv-muted">Checking…</span> : known ? (
-                <>
-                  <span className="badge gray">Returning · {known.billCount} {known.billCount === 1 ? 'bill' : 'bills'}</span>
-                  {known.balancePaise > 0 && <span className="badge amber">Owes {formatRupees(known.balancePaise)}</span>}
-                </>
-              ) : <span className="qv-muted">New customer, saved with this bill</span>}
-              <label className="qv-check"><input type="checkbox" checked={shownOptIn} onChange={(e) => setOptIn(e.target.checked)} /> Send offers on WhatsApp</label>
-              {wholesaleOn && <label className="qv-check"><input type="checkbox" checked={priceLevel === 'wholesale'} onChange={(e) => setTrade(e.target.checked)} /> {tradeLabel} prices</label>}
-            </div>
-          )}
+          {customerInfo}
           <Seg options={modes} value={mode} onChange={setMode} />
-          {mode === 'credit' && (
-            <div className="qv-row">
-              <input value={paidNow} onChange={(e) => setPaidNow(e.target.value)} placeholder="Paid now ₹ (optional)" inputMode="decimal" aria-label="Paid now" />
-              <Seg options={PAID} value={paidMode} onChange={setPaidMode} small />
-            </div>
-          )}
-          {mode === 'upi' && !settings.upiId && <p className="qv-muted qv-small">Add your UPI ID in the app’s Shop settings to show a QR with the amount.</p>}
+          {payInfo}
           <div className="qv-row qv-row-end">
             <input className="qv-disc" value={discount} onChange={(e) => setDiscount(e.target.value)} placeholder="Discount ₹" inputMode="decimal" aria-label="Discount" />
-            <div className="qv-total">
-              {totals.discountPaise > 0 && <small>{formatRupees(totals.subtotalPaise)} − {formatRupees(totals.discountPaise)}</small>}
-              <span>Total</span>
-              <b>{formatRupees(totals.totalPaise)}</b>
-            </div>
+            {totalBox}
           </div>
           {mode === 'credit' && <div className="qv-due">Pays later <b>{formatRupees(duePaise)}</b></div>}
           {error && <div className="qv-error" role="alert">{error}</div>}
           <div className="qv-btns">
             <button type="button" className="btn-secondary qv-big" onClick={() => void onSave(false)} disabled={!!saving || !items.length}>
-              {saving === 'save' ? 'Saving…' : printAfter ? <><PrinterIcon size={16} /> Save &amp; print</> : 'Save bill'}
+              {saving === 'save' ? 'Saving…' : autoPrint ? <><PrinterIcon size={16} /> Save &amp; print</> : 'Save bill'}
             </button>
             {mode === 'upi' && upi ? (
-              <button type="button" className="btn qv-big qv-gold" onClick={() => { const p = validate(false); if (p) setError(p); else { setError(null); setQrOpen(true); } }} disabled={!!saving || !items.length}>Show UPI QR</button>
+              <button type="button" className="btn qv-big qv-gold" onClick={showQr} disabled={!!saving || !items.length}>Show UPI QR</button>
             ) : (
               <button type="button" className="btn wa qv-big" onClick={() => void onSave(true)} disabled={!!saving || !items.length || !waNumber} title={waNumber ? '' : 'Enter the customer’s WhatsApp number to send'}>
                 {saving === 'send' ? 'Saving…' : <><WhatsAppIcon size={16} /> Save &amp; send</>}
@@ -385,9 +479,10 @@ export default function NewSale() {
             <input type="checkbox" checked={printAfter} onChange={(e) => { setPrintAfter(e.target.checked); localStorage.setItem(PRINT_KEY, e.target.checked ? '1' : '0'); }} />
             Print every bill after saving (this computer)
           </label>
-          <p className="qv-hint">F2 = search · Enter adds the {profile.item} · Ctrl+Enter = Save bill</p>
+          <p className="qv-hint">F2 = search · Enter adds the {profile.item} · Ctrl+Enter = {autoPrint ? 'Save & print' : 'Save bill'}</p>
         </div>
       </aside>
+      )}
 
       {askPaid && (
         <Modal onClose={() => !saving && setAskPaid(null)} label="Payment received?">
@@ -419,11 +514,40 @@ export default function NewSale() {
       )}
 
       {quickOpen && <QuickItem onClose={() => { setQuickOpen(false); searchRef.current?.focus(); }} onAdd={(n, price, qty) => { cart.addQuick(n, price, qty); setQuickOpen(false); searchRef.current?.focus(); }} />}
+      {weigh && (
+        <HowMuch
+          product={weigh}
+          pricePaise={looseLine(weigh)?.pricePaise ?? priceFor({ product: weigh, byKg: soldBothWays(weigh) }, priceLevel)}
+          piecePaise={soldBothWays(weigh) ? items.find((i) => i.productId === weigh.id && !i.packName && !i.byKg)?.pricePaise ?? priceFor({ product: weigh }, priceLevel) : null}
+          onPieces={(n) => { cart.addProduct(weigh, null, n); closeWeigh(); }}
+          onBill={looseLine(weigh)?.qty ?? 0}
+          left={cart.stockLeft(weigh)}
+          onClose={closeWeigh}
+          onAdd={(qty) => { if (!cart.addProduct(weigh, null, qty, soldBothWays(weigh))) say(stockMessage(weigh, cart.stockLeft(weigh))); closeWeigh(); }}
+        />
+      )}
     </div>
   );
 }
 
-function CartRow({ item, cart, say }) {
+/** A dish on the menu card: its price (every plate size) and how many are on the bill. */
+function DishTile({ product: p, count, onAdd }) {
+  const out = isOut(p) || neverStocked(p);
+  const each = p.packs?.length
+    ? [...p.packs.map((k) => `${k.name} ${formatRupees(k.pricePaise)}`), p.unit === 'pcs' ? `full ${formatRupees(p.pricePaise)}` : `${formatRupees(p.pricePaise)} / ${p.unit}`].join(', ')
+    : `${formatRupees(p.pricePaise)}${p.unit !== 'pcs' ? ` / ${p.unit}` : ''}`;
+  const price = soldBothWays(p) ? `${each} · ${formatRupees(p.kgPricePaise)} / kg` : each;
+  const stock = isService(p) ? '' : neverStocked(p) ? 'No stock yet' : out ? 'Out of stock' : isLow(p) ? `${qtyLabel(p.stockQty, p.unit)} left` : '';
+  return (
+    <button type="button" className={`qv-dish${count ? ' on' : ''}${count.includes('+') ? ' two' : ''}${out ? ' out' : ''}`} onClick={onAdd}>
+      <b>{p.name}</b>
+      <span>{price}{stock && <small className={out ? 'red' : 'amber'}> · {stock}</small>}</span>
+      {count && <em aria-label={`${count} on the bill`}>{count}</em>}
+    </button>
+  );
+}
+
+function CartRow({ item, cart, say, menu = false }) {
   const [qtyText, setQtyText] = useState(null); // typing a quantity
   const [priceText, setPriceText] = useState(null); // typing a price
   const p = item.product;
@@ -452,24 +576,24 @@ function CartRow({ item, cart, say }) {
             <input className="qv-inline" autoFocus value={priceText} onChange={(e) => setPriceText(e.target.value)} onBlur={commitPrice} onKeyDown={(e) => { if (e.key === 'Enter') commitPrice(); if (e.key === 'Escape') setPriceText(null); }} aria-label={`Price of ${item.name}`} inputMode="decimal" />
           ) : (
             <button type="button" className="qv-price-btn" title="Change the price for this bill" onClick={() => setPriceText(String(item.pricePaise / 100))}>
-              {formatRupees(item.pricePaise)} {pack ? 'each' : perUnit(item.unit)}
+              {formatRupees(item.pricePaise)}{menu && item.unit === 'pcs' ? '' : ` ${pack ? 'each' : perUnit(item.unit)}`}
             </button>
           )}
-          {p?.packs?.length ? (
+          {p?.packs?.length && !item.byKg ? (
             <select className="qv-pack" value={item.packName ?? ''} onChange={(e) => { if (!cart.setPack(item.key, e.target.value || null)) say(stockMessage(p, 0)); }} aria-label="Sell as">
-              <option value="">{p.unit === 'pcs' ? 'Single' : `Loose (${p.unit})`}</option>
+              <option value="">{p.unit === 'pcs' ? (menu ? 'Full' : 'Single') : `Loose (${p.unit})`}</option>
               {p.packs.map((k) => <option key={k.name} value={k.name}>{packLabel(k, p.unit)}</option>)}
             </select>
           ) : null}
         </small>
       </div>
-      <div className="qv-step">
+      <div className={`qv-step${item.unit === 'pcs' ? '' : ' loose'}`}>
         <button type="button" aria-label="One less" onClick={() => setQty(roundQty(item.qty - step))}>−</button>
         <input value={qtyText ?? qtyLabel(item.qty)} onFocus={() => setQtyText(String(item.qty))} onChange={(e) => setQtyText(e.target.value)} onBlur={commitQty} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} aria-label={`Quantity of ${item.name}`} inputMode="decimal" />
         <button type="button" aria-label="One more" onClick={() => setQty(roundQty(item.qty + step))}>+</button>
       </div>
       <div className="qv-line-total">{formatRupees(Math.round(item.qty * item.pricePaise))}</div>
-      <button type="button" className="qv-icon-btn" aria-label={`Remove ${item.name}`} onClick={() => cart.remove(item.key)}><XIcon size={15} /></button>
+      {!menu && <button type="button" className="qv-icon-btn" aria-label={`Remove ${item.name}`} onClick={() => cart.remove(item.key)}><XIcon size={15} /></button>}
     </div>
   );
 }

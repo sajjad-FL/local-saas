@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence } from 'framer-motion';
 import { api, rupees, waLink, remindMsg } from '../api.js';
-import { words } from '../wording.js';
+import { words, usesAttendance } from '../wording.js';
 import { Avatar, WhatsAppIcon, PlusIcon, PhoneIcon, ChevronIcon, CheckCircleIcon, CheckIcon, SparklesIcon, RupeeIcon, UserPlusIcon, AlertIcon } from '../ui.jsx';
 import { CollectPaymentModal, roomLabel } from './Members.jsx';
 import BulkRemind, { owingMessage, renewalMessage } from '../BulkRemind.jsx';
@@ -43,7 +43,7 @@ export default function DashboardHome({ biz, data, onAddMember }) {
   const qc = useQueryClient();
   const w = words(biz.type);
   const isHostel = biz.type === 'hostel';
-  const attendanceOn = biz.attendanceEnabled !== false;
+  const attendanceOn = usesAttendance(biz);
   const [collect, setCollect] = useState(null);
   const [bulk, setBulk] = useState(null); // { title, people }
   const [tab, setTab] = useState('late');

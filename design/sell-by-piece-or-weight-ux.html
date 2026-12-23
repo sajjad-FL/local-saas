@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Piece or weight UX mockup</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6fb;color:#0f1b2d;font:16px/1.4 Inter,"Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}button{cursor:pointer}
+:focus-visible{outline:3px solid #9dbdf0;outline-offset:1px}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 320px;min-height:100vh}
+.menu{padding:24px}.menu h1{font-size:20px;margin:0 0 14px}
+.dishes{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+.dish{padding:16px;text-align:left;background:#fff;border:1px solid #d5deea;border-radius:12px}.dish b,.dish span{display:block}.dish span{color:#56657a;font-size:14px;margin-top:3px}
+.dish:hover{border-color:#1d5bbf}
+.bill{background:#fff;border-left:1px solid #dbe3ee;padding:24px;display:flex;flex-direction:column}.bill h2{font-size:17px;margin:0 0 10px}
+.ln{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #edf1f7}.ln small{display:block;color:#56657a}
+.tot{display:flex;justify-content:space-between;margin-top:auto;padding-top:16px;font-size:20px;font-weight:700}
+.mut{color:#56657a}
+.back{position:fixed;inset:0;background:rgba(15,27,45,.5);display:grid;place-items:center;padding:14px;overflow:auto}.back[hidden]{display:none}
+.pop{width:min(560px,100%);background:#fff;border-radius:18px;padding:24px}
+.hd{display:flex;justify-content:space-between;gap:12px}.hd h3{font-size:21px;margin:0;overflow-wrap:anywhere}.hd p{margin:2px 0 0}
+.close{width:44px;height:44px;margin:-8px -10px 0 0;border:0;background:none;border-radius:10px;font-size:20px;flex:none}.close:hover{background:#eef2f8}
+.on{color:#17663a;font-weight:600}
+.lb{display:flex;justify-content:space-between;margin:18px 0 8px;font-weight:600;font-size:15px}.lb span{font-weight:400;color:#56657a}
+.q{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.q button{height:66px;padding:0;border:1px solid #cdd7e5;border-radius:11px;background:#fff}
+.q b{display:block;font-size:18px}.q span{font-size:14px;color:#56657a}
+.q button:hover{border-color:#1d5bbf;background:#eef4fd}.q button:active{background:#d9e6fb}
+.box{width:100%;height:56px;border:1px solid #aebccf;border-radius:11px;padding:0 16px;font-size:22px}
+.box::placeholder{font-size:16px;color:#68778c}
+.res{display:grid;gap:8px;margin-top:10px}
+.res button{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:0 16px;border:1px solid #cdd7e5;border-radius:11px;background:#fff;text-align:left}
+.res button:hover{background:#eef4fd;border-color:#1d5bbf}
+.res b{flex:1}.res kbd{font:500 13px inherit;font-family:inherit;border:1px solid currentColor;border-radius:5px;padding:1px 6px;opacity:.85}
+.res .best{background:#1d5bbf;border-color:#1d5bbf;color:#fff}.res .best:hover{background:#164a9e}
+.hint{margin:10px 0 0;font-size:14px;color:#56657a}
+@media(max-width:760px){.app{grid-template-columns:minmax(0,1fr);min-height:0}.bill{border:0;border-top:1px solid #dbe3ee}.back{place-items:end center;padding:0}.pop{border-radius:18px 18px 0 0;padding:20px 16px}.q{grid-template-columns:repeat(3,minmax(0,1fr))}.q button{height:58px}.res kbd{display:none}}
+</style></head><body>
+<div class="app"><main class="menu"><h1>New sale</h1><div class="dishes" id="dishes"></div></main>
+<aside class="bill"><h2>Bill</h2><div id="lines" role="status"></div><div class="tot"><span>Total</span><span id="tot"></span></div></aside></div>
+<div class="back" id="back" hidden><div class="pop" role="dialog" aria-modal="true" aria-labelledby="nm">
+<div class="hd"><div><h3 id="nm"></h3><p class="mut" id="pr"></p><p class="on" id="on"></p></div><button class="close" id="x" aria-label="Close">✕</button></div>
+<div id="pw"><div class="lb">Pieces</div><div class="q" id="pcs"></div></div>
+<div class="lb">Weight</div><div class="q" id="wts"></div>
+<label class="lb" for="inp">Any other amount</label><input class="box" id="inp" inputmode="decimal" autocomplete="off">
+<div class="res" id="res"></div><p class="hint" id="hint" role="status"></p>
+</div></div>
+<script>
+const $=i=>document.getElementById(i),rs=n=>'₹'+n.toLocaleString('en-IN',{maximumFractionDigits:2});
+const D=[{n:'Rasgulla',pc:75,kg:1000},{n:'Peda',pc:12,kg:400},{n:'Kaju katli',kg:880}];
+const bill=new Map();let d;
+const pcs=n=>n+(n===1?' piece':' pieces'),wt=g=>g<1000?g+' g':(g/1000)+' kg';
+const cost=g=>Math.round(g/1000*d.kg*100)/100;
+const prices=p=>[p.pc&&rs(p.pc)+' per piece',rs(p.kg)+' per kg'].filter(Boolean).join(', ');
+const mk=(t,x,c)=>{const e=document.createElement(t);e.textContent=x||'';if(c)e.className=c;return e};
+function draw(){const l=$('lines');l.replaceChildren();let t=0;for(const b of bill.values()){t+=b.t;const r=mk('div','','ln'),a=mk('div',b.n);a.append(mk('small',b.w==='p'?pcs(b.q):wt(b.q)));r.append(a,mk('b',rs(b.t)));l.append(r)}if(!bill.size)l.append(mk('p','Tap a dish to add it to the bill.','mut'));$('tot').textContent=rs(t)}
+function add(w,q){const k=d.n+w,o=bill.get(k)?.q||0;q+=o;bill.set(k,{n:d.n,w,q,t:w==='p'?q*d.pc:cost(q)});draw();close()}
+function close(){$('back').hidden=true;last?.focus()}
+let last;
+function tiles(box,list,w){box.replaceChildren(...list.map(n=>{const b=mk('button');b.append(mk('b',w==='p'?String(n):wt(n)),mk('span',rs(w==='p'?n*d.pc:cost(n))));b.setAttribute('aria-label',(w==='p'?pcs(n):wt(n))+', '+rs(w==='p'?n*d.pc:cost(n)));b.onclick=()=>add(w,n);return b}))}
+function open(p,from){d=p;last=from;$('nm').textContent=p.n;$('pr').textContent=prices(p);
+ const on=[bill.get(p.n+'p'),bill.get(p.n+'g')].filter(Boolean).map(b=>b.w==='p'?pcs(b.q):wt(b.q));$('on').textContent=on.length?'Already on the bill: '+on.join(' and '):'';
+ $('pw').hidden=!p.pc;if(p.pc)tiles($('pcs'),[1,2,3,4,5,10],'p');tiles($('wts'),[100,250,500,750,1000,2000],'g');
+ $('inp').value='';$('inp').placeholder=p.pc?'Type pieces, weight or ₹':'Type weight or ₹';read();$('back').hidden=false;if(matchMedia('(pointer:fine)').matches)$('inp').focus()}
+function read(){const s=$('inp').value.trim(),n=/^\d*\.?\d+$/.test(s)?+s:NaN,o=[];
+ if(n>0){const whole=Number.isInteger(n),g=Math.round(n<=20?n*1000:n);
+  const P=d.pc&&whole&&n<=500?{w:'p',q:n,l:pcs(n),t:n*d.pc}:null,G=g>=1&&g<=100000?{w:'g',q:g,l:wt(g),t:cost(g)}:null;
+  o.push(...(P&&n<=20?[P,G]:[G,P]).filter(Boolean));
+  const a=Math.round(n/d.kg*1000);if(a>=10)o.push({w:'g',q:a,l:`${rs(n)} worth, ${wt(a)}`,t:cost(a)})}
+ $('res').replaceChildren(...o.map((x,i)=>{const b=mk('button','',i?'':'best');b.append(mk('b','Add '+x.l),mk('span',rs(x.t)));if(!i)b.append(mk('kbd','Enter'));b.onclick=()=>add(x.w,x.q);return b}));
+ $('hint').textContent=o.length?'':s?'Type a number, like 350':d.pc?'Try 7 for pieces, 350 for grams, 1.5 for kg':'Try 350 for grams, 1.5 for kg'}
+$('inp').oninput=read;$('inp').onkeydown=e=>{if(e.key==='Enter')$('res').querySelector('button')?.click()};
+$('x').onclick=close;$('back').onclick=e=>{if(e.target===$('back'))close()};
+document.onkeydown=e=>{if($('back').hidden)return;if(e.key==='Escape')close();if(e.key==='Tab'){const f=[...$('back').querySelectorAll('button,input')].filter(x=>x.offsetParent),a=f[0],z=f.at(-1);if(e.shiftKey&&document.activeElement===a){e.preventDefault();z.focus()}else if(!e.shiftKey&&document.activeElement===z){e.preventDefault();a.focus()}}};
+for(const p of D){const b=mk('button','','dish');b.append(mk('b',p.n),mk('span',prices(p)));b.onclick=()=>open(p,b);$('dishes').append(b)}
+draw();open(D[0],$('dishes').firstChild);
+</script></body></html>

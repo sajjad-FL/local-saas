@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
+import { toast } from '../../toast.jsx';
 import { PlusIcon, SearchIcon, Loader, WhatsAppIcon } from '../../ui.jsx';
 import { shopApi, qs, formatRupees, formatWhen, normalizeWhatsApp } from '../../billing/lib.js';
-import { PageHead, Tabs, Empty, Modal, Field, Stat } from '../../billing/parts.jsx';
+import { PageHead, Tabs, Empty, Modal, Field, Stat, takesDues } from '../../billing/parts.jsx';
 import '../../billing/billing.css';
 
 const FILTERS = [
@@ -34,11 +35,13 @@ export default function Customers() {
   });
   const first = data?.pages[0];
   const rows = data?.pages.flatMap((p) => p.items) ?? [];
-  const owed = first?.owed;
+  const dues = takesDues(biz);
+  const owed = dues ? first?.owed : null;
+  const filters = dues ? FILTERS : FILTERS.filter((f) => f.key !== 'owes');
 
   return (
     <div className="qv-page">
-      <PageHead kicker={first ? `${first.total} ${first.total === 1 ? 'customer' : 'customers'}` : 'People who bought with their number'} title="Customers & dues">
+      <PageHead kicker={first ? `${first.total} ${first.total === 1 ? 'customer' : 'customers'}` : 'People who bought with their number'} title={dues ? 'Customers & dues' : 'Customers'}>
         <button type="button" className="btn qv-gold" onClick={() => setAdding(true)}><PlusIcon size={15} /> Add customer</button>
       </PageHead>
 
@@ -49,7 +52,7 @@ export default function Customers() {
       )}
 
       <div className="qv-bills-tools">
-        <Tabs tabs={FILTERS.map((f) => (f.key === 'owes' ? { ...f, count: owed?.count } : f))} value={filter} onChange={(k) => setParams((p) => { if (k !== 'all') p.set('filter', k); else p.delete('filter'); return p; }, { replace: true })} />
+        <Tabs tabs={filters.map((f) => (f.key === 'owes' ? { ...f, count: owed?.count } : f))} value={filter} onChange={(k) => setParams((p) => { if (k !== 'all') p.set('filter', k); else p.delete('filter'); return p; }, { replace: true })} />
         <label className="qv-search small"><SearchIcon size={16} /><input value={text} onChange={(e) => setText(e.target.value)} placeholder="Name or phone" aria-label="Search customers" /></label>
       </div>
 
@@ -60,7 +63,7 @@ export default function Customers() {
       ) : (
         <div className="card qv-table-wrap">
           <table className="qv-table">
-            <thead><tr><th>Customer</th><th>Phone</th><th className="n">Bills</th><th className="n">Spent</th><th>Last bill</th><th className="n">Owes</th></tr></thead>
+            <thead><tr><th>Customer</th><th>Phone</th><th className="n">Bills</th><th className="n">Spent</th><th>Last bill</th>{dues && <th className="n">Owes</th>}</tr></thead>
             <tbody>
               {rows.map((c) => (
                 <tr key={c.id} onClick={() => navigate(`/billing/customers/${c.id}`)}>
@@ -72,9 +75,9 @@ export default function Customers() {
                   <td className="n">{c.billCount}</td>
                   <td className="n">{formatRupees(c.totalSpentPaise)}</td>
                   <td className="qv-muted">{c.lastBillAt ? formatWhen(c.lastBillAt) : '—'}</td>
-                  <td className="n">
+                  {dues && <td className="n">
                     {c.balancePaise > 0 ? <span className="badge amber">{formatRupees(c.balancePaise)}</span> : c.balancePaise < 0 ? <span className="badge green">Advance {formatRupees(-c.balancePaise)}</span> : <span className="qv-muted">—</span>}
-                  </td>
+                  </td>}
                 </tr>
               ))}
             </tbody>
@@ -89,6 +92,7 @@ export default function Customers() {
           onSave={async (body) => {
             const res = await shopApi(biz._id, '/customers', { method: 'POST', body });
             queryClient.invalidateQueries({ queryKey: ['qv-customers', biz._id] });
+            toast(`${res.customer.name || 'Customer'} added.`);
             navigate(`/billing/customers/${res.customer.id}`);
           }}
         />

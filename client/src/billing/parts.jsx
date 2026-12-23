@@ -82,6 +82,19 @@ export function Tabs({ tabs, value, onChange, label = 'Show' }) {
   );
 }
 
+/** Round filter buttons, the same as the menu sections on New sale. */
+export function Chips({ tabs, value, onChange, label = 'Show' }) {
+  return (
+    <div className="qv-chips" role="tablist" aria-label={label}>
+      {tabs.map((t) => (
+        <button key={String(t.key)} type="button" role="tab" aria-selected={value === t.key} className={`qv-chip${value === t.key ? ' on' : ''}`} onClick={() => onChange(t.key)}>
+          {t.label}{t.count > 0 && <span className="qv-chip-n">{t.count}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** A labelled form field. */
 export function Field({ label, hint, children, className = '' }) {
   return (
@@ -116,4 +129,7 @@ export function Empty({ title, children, action }) {
 }
 
 /** Only owners and managers (access level 2+) may change stock, prices and settings. */
+/** Restaurants are paid on the spot: no customer dues, credit, payments or reminders. */
+export const takesDues = (biz) => biz?.shopKind !== 'restaurant';
+
 export const canManage = (settings) => (settings?.access?.level ?? 0) >= 2;

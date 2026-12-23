@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { api, rupees, can, EDIT, ADD, DELETE, download } from '../api.js';
 import { confirmAction } from '../confirm.jsx';
 import { useBiz } from '../contexts.js';
-import { words } from '../wording.js';
+import { isBillingShop, usesSales, words } from '../wording.js';
 import HostelProperty from './HostelProperty.jsx';
 import Outlets from './Outlets.jsx';
 import Staff from './Staff.jsx';
@@ -46,8 +46,9 @@ export default function Setup() {
   const w = words(biz.type);
   const isOwner = !biz.access || biz.access.owner;
   const [params, setParams] = useSearchParams();
-  const tabs = isOwner ? TABS : TABS.filter((t) => t !== 'staff');
-  const tab = tabs.includes(params.get('tab')) ? params.get('tab') : 'plans';
+  const billingShop = isBillingShop(biz); // sells with New sale: no plans
+  const tabs = TABS.filter((t) => (t !== 'staff' || isOwner) && (t !== 'plans' || !billingShop));
+  const tab = tabs.includes(params.get('tab')) ? params.get('tab') : tabs[0];
   const openTab = (t) => setParams((p) => { p.set('tab', t); return p; }, { replace: true });
   const [addKey, setAddKey] = useState({ plans: 0, outlets: 0, staff: 0 }); // bump to open that tab's add form
 
@@ -59,8 +60,8 @@ export default function Setup() {
   const n = { plans: plans?.length, groups: groups?.length, outlets: outlets?.length, staff: staff?.length };
   const notJoined = (staff || []).filter((s) => !s.joined).length;
   const subtitle = [
-    n.plans != null && `${n.plans} ${n.plans === 1 ? 'plan' : 'plans'}`,
-    n.groups ? `${n.groups} ${w.group.toLowerCase()}${n.groups === 1 ? '' : (w.group.endsWith('ch') ? 'es' : 's')}` : null,
+    !billingShop && n.plans != null && `${n.plans} ${n.plans === 1 ? 'plan' : 'plans'}`,
+    !billingShop && n.groups ? `${n.groups} ${w.group.toLowerCase()}${n.groups === 1 ? '' : (w.group.endsWith('ch') ? 'es' : 's')}` : null,
     n.outlets != null && `${n.outlets} ${n.outlets === 1 ? 'outlet' : 'outlets'}`,
     isOwner && n.staff != null && `${n.staff} staff`,
   ].filter(Boolean).join(' · ');
@@ -69,7 +70,7 @@ export default function Setup() {
   const canAdd = tab === 'plans' ? can(biz, EDIT) : tab === 'staff' ? isOwner : true;
 
   const tiles = [
-    { id: 'plans', icon: CreditCardIcon, tone: 'green', label: 'Plans', value: n.plans ?? '…', note: n.groups ? `${n.groups} ${(n.groups === 1 ? w.group : w.groups.split(' ')[0]).toLowerCase()}` : biz.type === 'hostel' ? 'add your buildings first' : `${w.groups.split(' ')[0]} optional` },
+    !billingShop && { id: 'plans', icon: CreditCardIcon, tone: 'green', label: 'Plans', value: n.plans ?? '…', note: n.groups ? `${n.groups} ${(n.groups === 1 ? w.group : w.groups.split(' ')[0]).toLowerCase()}` : biz.type === 'hostel' ? 'add your buildings first' : `${w.groups.split(' ')[0]} optional` },
     { id: 'outlets', icon: BuildingIcon, tone: 'violet', label: 'Outlets', value: n.outlets ?? '…', note: `${biz.name} open now` },
     isOwner && { id: 'staff', icon: UsersIcon, tone: 'blue', label: 'Staff', value: n.staff ?? '…', note: notJoined ? `${notJoined} not signed up yet` : 'who can do what' },
   ].filter(Boolean);
@@ -78,7 +79,7 @@ export default function Setup() {
     <div className="su">
       <div className="page-header home-header db-head">
         <div className="page-title-wrap">
-          <p className="db-date">{subtitle || 'Plans, outlets and staff'}</p>
+          <p className="db-date">{subtitle || (billingShop ? 'Outlets and staff' : 'Plans, outlets and staff')}</p>
           <h1 className="db-hello">Setup</h1>
         </div>
         <div className="su-head-actions">
@@ -99,7 +100,7 @@ export default function Setup() {
         ))}
         <Link to="/settings?tab=business" className="db-today-card mx2-card-btn su-settings">
           <span className="db-today-icon"><SettingsIcon size={17} /></span>
-          <span className="db-today-text"><span className="db-label">Business settings</span><b>→</b><span className="su-note">UPI, reminders, attendance</span></span>
+          <span className="db-today-text"><span className="db-label">Business settings</span><b>→</b><span className="su-note">{billingShop ? 'Name, staff, your data' : 'UPI, reminders, attendance'}</span></span>
         </Link>
       </section>
 
@@ -115,7 +116,7 @@ export default function Setup() {
       {tab === 'plans' && (
         <>
           <PlansTab biz={biz} plans={plans} groups={groups} addKey={addKey.plans} />
-          {biz.salesEnabled !== false && <Link to="/sales?view=items" className="su-to-sales">
+          {usesSales(biz) && <Link to="/sales?view=items" className="su-to-sales">
             <span className="db-today-icon amber"><TagIcon size={16} /></span>
             <span><b>Products, PT packs and services</b><span>Things charged once now live on the Sales page</span></span>
             <span className="st-go">Sales ›</span>
@@ -142,6 +143,7 @@ function PlansTab({ biz, plans, groups, addKey }) {
   const inGroup = (g) => active.filter((m) => (m.groupId?._id || m.groupId) === g._id).length;
 
   const addGroup = useMutation({
+    meta: { done: `${groupName.trim()} added.` },
     mutationFn: () => api(`/businesses/${biz._id}/groups`, { method: 'POST', body: { name: groupName.trim() } }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['groups', biz._id] }); setGroupName(''); setAddingGroup(false); },
   });
@@ -225,6 +227,7 @@ export function CatalogueTab({ biz, kind, items, addKey, onSell }) {
   const canSell = can(biz, ADD);
   useEffect(() => { if (addKey) setEditing({}); }, [addKey]);
   const remove = useMutation({
+    meta: { done: (_, i) => `${i.name} removed.`, fail: true },
     mutationFn: (i) => api(`/businesses/${biz._id}/catalogue/${i._id}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['catalogue', biz._id] }),
   });
@@ -279,6 +282,7 @@ function ItemModal({ biz, kind, item, onClose, onDelete }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
   const save = useMutation({
+    meta: { done: item ? 'Changes saved.' : `${form.name.trim()} added.` },
     mutationFn: () => {
       const body = { kind, name: form.name.trim(), price: Number(form.price), cost: form.cost === '' ? null : Number(form.cost), detail: form.detail, trackStock: kind === 'product' && form.trackStock, stock: kind === 'product' && form.trackStock ? Number(form.stock || 0) : 0 };
       return item ? api(`/businesses/${biz._id}/catalogue/${item._id}`, { method: 'PATCH', body }) : api(`/businesses/${biz._id}/catalogue`, { method: 'POST', body });
@@ -362,6 +366,7 @@ export function SalesView({ biz }) {
     placeholderData: (prev) => prev,
   });
   const undo = useMutation({
+    meta: { done: 'Sale undone.' },
     mutationFn: (x) => api(`/members/${x.memberId}/sales/${x._id}`, { method: 'DELETE' }),
     onSuccess: () => ['sales', 'catalogue', 'members', 'dashboard', 'report', 'member'].forEach((k) => qc.invalidateQueries({ queryKey: [k] })),
   });
@@ -619,6 +624,7 @@ function PlanModal({ biz, plan, members, onClose }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
   const save = useMutation({
+    meta: { done: plan ? 'Changes saved.' : `${form.name.trim()} added.` },
     mutationFn: () => {
       const body = { name: form.name.trim(), amount: Number(form.amount), cycleDays: Number(form.cycleDays) };
       return plan

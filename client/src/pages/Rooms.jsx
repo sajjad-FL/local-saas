@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, rupees, waLink, can, ADD } from '../api.js';
+import { toast } from '../toast.jsx';
 import { useBiz } from '../contexts.js';
 import { confirmAction } from '../confirm.jsx';
 import { owingMessage } from '../BulkRemind.jsx';
@@ -138,6 +139,7 @@ export default function Rooms() {
     setBedError('');
     try {
       await api(`/businesses/${biz._id}/rooms/${r._id}`, { method: 'PATCH', body: { capacity } });
+      toast(`Room ${r.roomNo} now has ${capacity} ${capacity === 1 ? 'bed' : 'beds'}.`);
       refresh();
     } catch (err) {
       setBedError(err.message);
@@ -564,6 +566,7 @@ function AddRoom({ biz, group, floor, existing, onClose, onSaved }) {
         method: 'POST',
         body: { groupId: group._id, floorId: floor?._id, roomNo: roomNo.trim(), capacity: Number(capacity), bedRent: bedRent === '' ? null : Number(bedRent) },
       });
+      toast(`Room ${roomNo.trim()} added.`);
       onSaved();
     } catch (err) {
       setError(err.message);

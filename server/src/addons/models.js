@@ -72,6 +72,9 @@ const inventoryProductSchema = new Schema({
   imageUrl: String, // public R2 URL under qevion/products/<businessId>/
   // Second price for trade buyers (shops, hotels, contractors): used for customers set to wholesale.
   wholesalePricePaise: { type: Number, min: 0 },
+  // A dish sold by the piece (the price above) and also by weight: its price and cost for 1 kg. Dishes only: nothing is counted in stock.
+  kgPricePaise: { type: Number, min: 0 },
+  kgCostPaise: { type: Number, min: 0 },
   // Bigger ways to sell it, taken from the same stock: a tray of 30 eggs, a 90 m coil of wire.
   packs: { type: [packSchema], default: [] },
   // service: labour or a charge (fan fitting, repair); sold like an item, never counted in stock.
@@ -312,6 +315,7 @@ const inventoryShopSchema = new Schema({
   batchesEnabled: { type: Boolean, default: false }, // medical stores: batches and expiry on stock and bills
   licenceNo: { type: String, trim: true, maxlength: 60 }, // drug licence number, printed on bills
   gstin: { type: String, trim: true, uppercase: true, maxlength: 15 }, // set: bills become tax invoices with a GST breakup
+  sectionOrder: { type: [String], default: undefined }, // the menu's sections (item categories), top first; ones not in it come after
   wholesaleLabel: { type: String, trim: true, maxlength: 20 }, // what this shop calls it: Wholesale, Contractor, Dealer
 }, { timestamps: true });
 

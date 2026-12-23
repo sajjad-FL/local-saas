@@ -4,8 +4,9 @@ import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import QRCode from 'qrcode';
 import { api, userId, download, rupees } from '../api.js';
-import { useBiz, useTheme } from '../contexts.js';
-import { words } from '../wording.js';
+import { toast } from '../toast.jsx';
+import { COLORS, useBiz, useTheme } from '../contexts.js';
+import { isBillingShop, usesAttendance, words } from '../wording.js';
 import {
   Field, ShieldIcon, UserIcon, UsersIcon, PhoneIcon, DownloadIcon, CheckIcon, BuildingIcon,
   ConfirmDialog, BIZ_TYPES, AlertCircleIcon, XIcon, TrashIcon, LogOutIcon, ChevronIcon,
@@ -31,7 +32,8 @@ export default function Settings() {
   const backupKey = `backup:${biz._id}`;
   const [lastBackup, setLastBackup] = useState(() => Number(readLS(backupKey)) || null);
   const remindersOn = biz.notifications?.renewalReminders ?? true;
-  const attendanceOn = biz.attendanceEnabled !== false;
+  const attendanceOn = usesAttendance(biz);
+  const billingShop = isBillingShop(biz); // only what a billing counter needs
 
   const health = [
     {
@@ -52,6 +54,29 @@ export default function Settings() {
       note: lastBackup ? 'on this device' : null,
     },
   ];
+  const downloads = (
+    <section className="st-card">
+      <div className="st-card-head">
+        <span className="st-card-icon blue"><DownloadIcon size={15} /></span>
+        <span><b>Download your data</b><span className="st-dim">Opens in Excel or Google Sheets</span></span>
+      </div>
+      <div className="st-downloads">
+        {[
+          isOwner && ['backup.json', 'Everything', billingShop ? `Full backup file · last: ${ago(lastBackup)}` : 'Full backup file', `${biz.name}-full-backup.json`, true],
+          ['payments.csv', 'Payments', 'Every payment received', `${biz.name}-payments.csv`],
+          ['dues.csv', 'Unpaid fees', 'Who owes what', `${biz.name}-unpaid-fees.csv`],
+          ['expenses.csv', 'Expenses', 'Everything you spent', `${biz.name}-expenses.csv`],
+        ].filter(Boolean).map(([file, label, hint, name, isBackup]) => (
+          <button key={file} type="button" className="st-dl" onClick={() => {
+            download(`/businesses/${biz._id}/export/${file}`, name);
+            if (isBackup) { const t = Date.now(); writeLS(backupKey, String(t)); setLastBackup(t); }
+          }}>
+            <b>{label}</b><span>{hint}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
   const signOut = () => { localStorage.removeItem('token'); localStorage.removeItem('bizId'); location.href = '/'; };
 
   return (
@@ -70,7 +95,7 @@ export default function Settings() {
         </div>
       </div>
 
-      <section className="st-health" aria-label="At a glance">
+      {!billingShop && <section className="st-health" aria-label="At a glance">
         {health.map((h) => (
           <div key={h.key} className={`st-health-card ${h.warn ? 'warn' : ''}`}>
             <span className={`db-today-icon ${h.tone}`}><h.icon size={17} /></span>
@@ -81,43 +106,22 @@ export default function Settings() {
             </span>
           </div>
         ))}
-      </section>
+      </section>}
       {/* phones: the same, as a strip of chips */}
-      <div className="st-chips" aria-hidden="true">
+      {!billingShop && <div className="st-chips" aria-hidden="true">
         {health.map((h) => <span key={h.key} className={`st-chip ${h.tone}`}>{h.label}: {h.value}</span>)}
-      </div>
+      </div>}
 
       <div className="st-grid">
         <div className="st-col">
-          <UpiCard isOwner={isOwner} />
+          {billingShop ? <OutletCard isOwner={isOwner} billingShop /> : <UpiCard isOwner={isOwner} />}
           {biz.addons?.storeQr && <StoreQrCard isOwner={isOwner} />}
-          <RemindersCard isOwner={isOwner} waConnected={me?.waConnected} />
+          {billingShop ? downloads : <RemindersCard isOwner={isOwner} waConnected={me?.waConnected} />}
         </div>
 
         <div className="st-col">
-          <OutletCard isOwner={isOwner} />
-          <section className="st-card">
-            <div className="st-card-head">
-              <span className="st-card-icon blue"><DownloadIcon size={15} /></span>
-              <span><b>Download your data</b><span className="st-dim">Opens in Excel or Google Sheets</span></span>
-            </div>
-            <div className="st-downloads">
-              {[
-                isOwner && ['backup.json', 'Everything', 'Full backup file', `${biz.name}-full-backup.json`, true],
-                ['payments.csv', 'Payments', 'Every payment received', `${biz.name}-payments.csv`],
-                ['dues.csv', 'Unpaid fees', 'Who owes what', `${biz.name}-unpaid-fees.csv`],
-                ['expenses.csv', 'Expenses', 'Everything you spent', `${biz.name}-expenses.csv`],
-              ].filter(Boolean).map(([file, label, hint, name, isBackup]) => (
-                <button key={file} type="button" className="st-dl" onClick={() => {
-                  download(`/businesses/${biz._id}/export/${file}`, name);
-                  if (isBackup) { const t = Date.now(); writeLS(backupKey, String(t)); setLastBackup(t); }
-                }}>
-                  <b>{label}</b><span>{hint}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-
+          {!billingShop && <OutletCard isOwner={isOwner} />}
+          {!billingShop && downloads}
           <section className="st-card st-rows">
             <LookRow />
             <div className="st-row st-pw-row">
@@ -181,6 +185,7 @@ function UpiCard({ isOwner }) {
   }, [payUrl]);
 
   const save = useMutation({
+    meta: { done: 'UPI ID saved.' },
     mutationFn: (v) => api(`/businesses/${biz._id}`, { method: 'PATCH', body: { upiId: v } }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['businesses'] }); setEditing(false); setConfirmOpen(false); },
   });
@@ -294,6 +299,7 @@ function StoreQrCard({ isOwner }) {
   }, [url]);
 
   const save = useMutation({
+    meta: { done: 'Links saved.' },
     mutationFn: (body) => api(`/businesses/${biz._id}/store`, { method: 'PUT', body }),
     onSuccess: (next) => { qc.setQueryData(key, next); setForm(null); },
   });
@@ -371,6 +377,7 @@ function RemindersCard({ isOwner, waConnected }) {
   const [enabled, setEnabled] = useState(biz.notifications?.renewalReminders ?? true);
   const [everyDays, setEveryDays] = useState(biz.reminderEveryDays || 3);
   const save = useMutation({
+    meta: { done: 'Reminders saved.' },
     mutationFn: (body) => api(`/businesses/${biz._id}`, { method: 'PATCH', body }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['businesses'] }),
   });
@@ -412,24 +419,28 @@ function RemindersCard({ isOwner, waConnected }) {
 }
 
 // This outlet: name, attendance, and where plans and staff live now
-function OutletCard({ isOwner }) {
+function OutletCard({ isOwner, billingShop = false }) {
   const biz = useBiz();
   const qc = useQueryClient();
   const typeConfig = BIZ_TYPES[biz.type] || BIZ_TYPES.gym;
   const [attOn, setAttOn] = useState(biz.attendanceEnabled !== false);
   const [salesOn, setSalesOn] = useState(biz.salesEnabled !== false);
   const saveSales = useMutation({
+    meta: { done: (_, on) => (on ? 'Selling is on.' : 'Selling is off.') },
     mutationFn: (on) => api(`/businesses/${biz._id}`, { method: 'PATCH', body: { salesEnabled: on } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['businesses'] }),
     onError: (_e, on) => setSalesOn(!on),
   });
   const saveAtt = useMutation({
+    meta: { done: (_, on) => (on ? 'Attendance is on.' : 'Attendance is off.') },
     mutationFn: (on) => api(`/businesses/${biz._id}`, { method: 'PATCH', body: { attendanceEnabled: on } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['businesses'] }),
     onError: (_e, on) => setAttOn(!on),
   });
   const { data: plans } = useQuery({ queryKey: ['plans', biz._id], queryFn: () => api(`/businesses/${biz._id}/plans`) });
   const { data: staff } = useQuery({ queryKey: ['staff-all'], queryFn: () => api('/staff'), enabled: isOwner });
+  const { data: shops = [] } = useQuery({ queryKey: ['businesses'], queryFn: () => api('/businesses') });
+  const otherShops = shops.filter((b) => b._id !== biz._id);
   const myStaff = (staff || []).filter((s) => s.allOutlets || s.businessIds.map(String).includes(biz._id));
   const initialsOf = (biz.name || '?').trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
   const isGym = biz.type === 'gym';
@@ -440,34 +451,42 @@ function OutletCard({ isOwner }) {
         <span className="st-outlet-av" aria-hidden="true">{initialsOf}</span>
         <span className="grow"><b className="st-outlet-name">{isOwner ? <BusinessName biz={biz} /> : biz.name}</b><span className="st-dim">{typeConfig.label} · this outlet's settings</span></span>
       </div>
-      <div className="st-row">
+      {!billingShop && <div className="st-row">
         <span className="st-card-icon blue"><CalendarCheckIcon size={14} /></span>
         <span className="st-row-text"><b>Attendance</b><span>{isGym ? 'Members scan a QR at the door.' : 'Staff mark who came each day.'} Never changes fees.</span></span>
         <button type="button" role="switch" aria-checked={attOn} aria-label="Use attendance" disabled={!isOwner || saveAtt.isPending}
           className={`switch-toggle ${attOn ? 'active' : ''}`} onClick={() => { setAttOn(!attOn); saveAtt.mutate(!attOn); }}>
           <span className="switch-thumb" />
         </button>
-      </div>
-      <div className="st-row">
+      </div>}
+      {!billingShop && <div className="st-row">
         <span className="st-card-icon amber"><TagIcon size={14} /></span>
         <span className="st-row-text"><b>Sell products &amp; services</b><span>{salesOn ? 'Shows Sales in the menu and Sell on Collect and member pages.' : 'Hidden. Turn on to sell PT packs, supplements, diet plans and more.'}</span></span>
         <button type="button" role="switch" aria-checked={salesOn} aria-label="Sell products and services" disabled={!isOwner || saveSales.isPending}
           className={`switch-toggle ${salesOn ? 'active' : ''}`} onClick={() => { setSalesOn(!salesOn); saveSales.mutate(!salesOn); }}>
           <span className="switch-thumb" />
         </button>
-      </div>
+      </div>}
       {isOwner && (
         <Link to="/setup?tab=staff" className="st-row st-row-link">
           <span className="st-card-icon pink"><UsersIcon size={14} /></span>
           <span className="st-row-text"><b>Staff &amp; their access</b><span>{staff ? `${myStaff.length} ${myStaff.length === 1 ? 'person' : 'people'} can open this outlet` : 'Who can do what'}</span></span>
-          <span className="st-go">Setup <ChevronIcon size={14} /></span>
+          <span className="st-go">{billingShop ? 'Open' : 'Setup'} <ChevronIcon size={14} /></span>
         </Link>
       )}
-      <Link to="/setup?tab=plans" className="st-row st-row-link">
+      {/* the side menu of a billing shop has no shop switcher */}
+      {billingShop && otherShops.length > 0 && (
+        <Link to="/setup?tab=outlets" className="st-row st-row-link">
+          <span className="st-card-icon blue"><BuildingIcon size={14} /></span>
+          <span className="st-row-text"><b>Switch shop</b><span>{otherShops.length === 1 ? otherShops[0].name : `${otherShops.length} other shops`}</span></span>
+          <span className="st-go">Open <ChevronIcon size={14} /></span>
+        </Link>
+      )}
+      {!billingShop && <Link to="/setup?tab=plans" className="st-row st-row-link">
         <span className="st-card-icon green"><CreditCardIcon size={14} /></span>
         <span className="st-row-text"><b>Plans &amp; {biz.type === 'hostel' ? 'rooms' : 'batches'}</b><span>{plans ? `${plans.length} ${plans.length === 1 ? 'plan' : 'plans'}` : 'Fees and cycles'}</span></span>
         <span className="st-go">Setup <ChevronIcon size={14} /></span>
-      </Link>
+      </Link>}
       {!isOwner && <p className="st-dim" style={{ margin: '0 18px 14px' }}>Only the owner can change these.</p>}
       {(saveAtt.error || saveSales.error) && <p className="error" role="alert" style={{ margin: '0 18px 14px' }}>{(saveAtt.error || saveSales.error).message}</p>}
     </section>
@@ -475,8 +494,9 @@ function OutletCard({ isOwner }) {
 }
 
 function LookRow() {
-  const { theme, toggleTheme } = useTheme();
+  const { theme, toggleTheme, color, setColor } = useTheme();
   return (
+    <>
     <div className="st-row">
       <span className="st-row-text"><b>Look</b><span>On this device</span></span>
       <div className="st-seg" role="radiogroup" aria-label="Theme">
@@ -484,6 +504,15 @@ function LookRow() {
         <button type="button" role="radio" aria-checked={theme === 'dark'} className={theme === 'dark' ? 'on' : ''} onClick={() => theme !== 'dark' && toggleTheme()}><MoonIcon size={13} /> Dark</button>
       </div>
     </div>
+    <div className="st-row">
+      <span className="st-row-text"><b>Colour</b><span>On this device</span></span>
+      <div className="st-seg st-colors" role="radiogroup" aria-label="Colour">
+        {COLORS.map((c) => (
+          <button key={c.key} type="button" role="radio" aria-checked={color === c.key} className={color === c.key ? 'on' : ''} onClick={() => setColor(c.key)}><i style={{ background: c.swatch }} aria-hidden="true" /> {c.label}</button>
+        ))}
+      </div>
+    </div>
+    </>
   );
 }
 
@@ -494,7 +523,6 @@ function ProfileSettings({ me }) {
   const qc = useQueryClient();
   const [form, setForm] = useState(null); // null until "me" arrives
   const [currentPassword, setCurrentPassword] = useState('');
-  const [saved, setSaved] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const values = form ?? { name: me?.name || '', phone: me?.phone || '' };
@@ -503,14 +531,14 @@ function ProfileSettings({ me }) {
 
   const save = async (e) => {
     e.preventDefault();
-    setBusy(true); setError(''); setSaved('');
+    setBusy(true); setError('');
     try {
       const body = { name: values.name };
       if (phoneChanged) Object.assign(body, { phone: values.phone, currentPassword });
       const updated = await api('/me', { method: 'PATCH', body });
       qc.setQueryData(['me'], (old) => ({ ...old, ...updated }));
       setForm(null); setCurrentPassword('');
-      setSaved(phoneChanged ? 'Saved. Sign in with your new number from now on.' : 'Saved.');
+      toast(phoneChanged ? 'Saved. Sign in with your new number from now on.' : 'Your details are saved.');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -532,11 +560,11 @@ function ProfileSettings({ me }) {
           <div className="profile-fields">
             <Field label="Your name" icon={UserIcon}>
               <input value={values.name} maxLength={60} required autoComplete="name"
-                onChange={(e) => { setForm({ ...values, name: e.target.value }); setSaved(''); }} />
+                onChange={(e) => { setForm({ ...values, name: e.target.value }); }} />
             </Field>
             <Field label="Mobile number (you sign in with this)" icon={PhoneIcon}>
               <input type="tel" inputMode="numeric" value={values.phone} autoComplete="tel"
-                onChange={(e) => { setForm({ ...values, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }); setSaved(''); }} />
+                onChange={(e) => { setForm({ ...values, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }); }} />
             </Field>
           </div>
           {phoneChanged && (
@@ -546,7 +574,6 @@ function ProfileSettings({ me }) {
             </Field>
           )}
           {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
-          {saved && <p className="green-text small" role="status" style={{ margin: 0 }}><CheckIcon size={13} /> {saved}</p>}
           <div className="profile-actions">
             {changed && <button type="button" className="btn-secondary" onClick={() => { setForm(null); setCurrentPassword(''); setError(''); }}>Cancel</button>}
             <button type="submit" disabled={!changed || busy || !values.name.trim() || values.phone.length !== 10 || (phoneChanged && !currentPassword)}>
@@ -564,15 +591,15 @@ function PasswordSettings() {
   const [next, setNext] = useState('');
   const [again, setAgain] = useState('');
   const [error, setError] = useState('');
-  const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const mismatch = again && next !== again;
   const submit = async (e) => {
     e.preventDefault();
-    setBusy(true); setError(''); setDone(false);
+    setBusy(true); setError('');
     try {
       await api('/me/password', { method: 'POST', body: { currentPassword: current, newPassword: next } });
-      setCurrent(''); setNext(''); setAgain(''); setDone(true);
+      setCurrent(''); setNext(''); setAgain('');
+      toast('Password changed.');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -596,7 +623,7 @@ function PasswordSettings() {
         </Field>
         <div className="profile-fields">
           <Field label="New password">
-            <input type="password" value={next} autoComplete="new-password" minLength={6} required onChange={(e) => { setNext(e.target.value); setDone(false); }} />
+            <input type="password" value={next} autoComplete="new-password" minLength={6} required onChange={(e) => { setNext(e.target.value); }} />
           </Field>
           <Field label="New password again">
             <input type="password" value={again} autoComplete="new-password" required onChange={(e) => setAgain(e.target.value)} />
@@ -604,7 +631,6 @@ function PasswordSettings() {
         </div>
         {mismatch && <p className="error small" style={{ margin: 0 }}>The two new passwords don't match.</p>}
         {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
-        {done && <p className="green-text small" role="status" style={{ margin: 0 }}><CheckIcon size={13} /> Password changed.</p>}
         <div className="profile-actions">
           <button type="submit" disabled={busy || !current || next.length < 6 || next !== again}>
             <CheckIcon size={14} /> {busy ? 'Saving…' : 'Change password'}
@@ -633,6 +659,7 @@ function BusinessName({ biz }) {
     try {
       await api(`/businesses/${biz._id}`, { method: 'PATCH', body: { name: draft.trim() } });
       await qc.invalidateQueries({ queryKey: ['businesses'] });
+      toast('Name changed.');
       setDraft(null);
     } catch (err) {
       setError(err.message);
@@ -656,19 +683,23 @@ function DangerZoneSettings() {
   const [confirmInput, setConfirmInput] = useState('');
 
   const clearData = useMutation({
+    meta: { fail: true },
     mutationFn: () => api(`/businesses/${biz._id}/clear-data`, { method: 'POST' }),
     onSuccess: () => {
       qc.invalidateQueries();
       setModalType(null);
       setConfirmInput('');
+      toast.next('All data cleared.');
       window.location.href = '/';
     },
   });
 
   const deleteBiz = useMutation({
+    meta: { fail: true },
     mutationFn: () => api(`/businesses/${biz._id}`, { method: 'DELETE' }),
     onSuccess: () => {
       localStorage.removeItem('bizId');
+      toast.next(`${biz.name} deleted.`);
       window.location.href = '/';
     },
   });

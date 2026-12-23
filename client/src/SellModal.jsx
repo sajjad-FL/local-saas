@@ -39,6 +39,7 @@ export default function SellModal({ biz, member: givenMember = null, start = nul
   });
 
   const sell = useMutation({
+    meta: { done: 'Sale saved.' },
     mutationFn: () => api(`/members/${member._id}/sell`, {
       method: 'POST',
       body: { items: picked.map((i) => ({ itemId: i._id, qty: qty[i._id] })), paidNow, mode: paidNow ? mode : undefined },

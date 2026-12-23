@@ -88,9 +88,98 @@ export function orderLabel(orderType, tableNo) {
   return '';
 }
 
+/** A restaurant line as the roll prints it: "Rasgulla 22", "Dal Makhani Half 90" (name, portion, price). */
+function dishLabel(l) {
+  const portion = l.unitLabel ? '' : (/^[\d.]+ (.+)$/.exec(l.qtyLabel || '')?.[1] ?? '');
+  const price = l.pricePaise % 100 ? (l.pricePaise / 100).toFixed(2) : String(l.pricePaise / 100);
+  const name = [l.name, l.detail, portion].filter(Boolean).join(' ');
+  return name.endsWith(` ${price}`) ? name : `${name} ${price}`;
+}
+
+/**
+ * A restaurant's bill: the plain counter receipt, black on white, the same on paper, PDF and the bill link.
+ * Layout is fixed to the shop's own printed receipt: no title, tax table, payment line or barcode.
+ * Discount, returned, to pay and CANCELLED lines appear only when a bill has them.
+ */
+function restaurantBillHtml(shop, bill, opts) {
+  const paper = opts.paper || 'screen';
+  const thermal = paper === '58' || paper === '80';
+  const tz = bill.timeZone || 'Asia/Kolkata';
+  const sold = new Date(bill.soldAt);
+  const date = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit', timeZone: tz }).format(sold);
+  const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: tz }).format(sold);
+  const order = orderLabel(bill.orderType, bill.tableNo);
+  const phone = String(shop.phone ?? '').trim().replace(/^(?=\d{10}(?!\d))/, '+91 ');
+  const looseQty = bill.items.some((l) => l.unitLabel);
+  const totalQty = bill.items.reduce((s, l) => s + l.qty, 0);
+  // Drawn as SVG: printers drop CSS backgrounds.
+  const rule = '<svg class="rule" width="100%" height="2" aria-hidden="true"><line x1="0" y1="1" x2="100%" y2="1" stroke="#000" stroke-width="1.6" stroke-dasharray="7 1.2"/></svg>';
+  const rows = bill.items.map((l, i) => `<tr><td class="no">${i + 1}</td><td class="it">${esc(dishLabel(l))}</td><td class="n">${l.unitLabel ? esc(l.qtyLabel) : qtyNum(l.qty)}</td><td class="n">${money(l.pricePaise)}</td><td class="n">${money(l.totalPaise)}</td></tr>`).join('');
+  const line = (label, value, cls = '') => `<div class="sum ${cls}"><span></span><span>${label}</span><span>${value}</span></div>`;
+  const css = `
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Verdana,"DejaVu Sans",Geneva,Roboto,sans-serif;color:#000;background:${paper === 'screen' ? '#EEF1F5' : '#fff'};font-size:${paper === '58' ? 9 : 13}px;line-height:1.3}
+  .rb{background:#fff;${thermal ? `max-width:${paper === '58' ? 48 : 72}mm;margin:0 auto` : `max-width:340px;margin:${paper === 'screen' ? '16px auto' : '0 auto'};${paper === 'screen' ? 'padding:18px 16px;' : ''}`}}
+  .rh{text-align:center;font-weight:700;font-size:.86em;line-height:1.35}
+  .rh h1{font-size:1.24em;margin:0 0 .25em;font-weight:700;letter-spacing:.02em}
+  .rule{display:block;margin:.45em 0}
+  .rm{display:grid;grid-template-columns:52% 48%;padding:.55em 0 .1em}
+  .rm b{font-weight:700}
+  .cn{min-height:1.3em;padding:.1em 0}
+  table{width:100%;border-collapse:collapse;font-size:inherit;line-height:inherit}
+  thead{display:table-row-group}
+  th{font-weight:400;text-align:right;padding:.1em 0;white-space:nowrap}
+  th.l{text-align:left}
+  td{padding:.22em 0;vertical-align:top}
+  .no{width:10%;padding-left:.7em}
+  .n{text-align:right;white-space:nowrap;padding-left:.55em}
+  .q{width:9%}.p{width:18%}.a{width:21%}
+  th.n{padding-left:.1em}
+  .rr{padding:0 0 .3em}
+  .sum{display:grid;grid-template-columns:42% 1fr minmax(${bill.subtotalPaise >= 100000 ? 30 : 22.5}%,auto)}
+  .sum span:last-child{padding-left:.6em}
+  .sum span{text-align:right;white-space:nowrap}
+  .sum span:first-child{text-align:center}
+  .gt{grid-template-columns:1fr minmax(32%,auto);font-weight:700;font-size:1.08em;padding:.15em 0}
+  .gt span:first-child{text-align:right}
+  .th{text-align:center;font-weight:700;font-size:.92em;padding:.35em 0 .2em}
+  .void{text-align:center;font-weight:700;border:1.5px solid #000;padding:.25em;margin:.4em 0}
+  .pay{display:block;margin:12px 0 0;border:1.5px solid #000;color:#000;text-align:center;text-decoration:none;font-weight:700;padding:10px}
+  ${thermal ? '@page{margin:3mm 2mm}' : paper === 'a4' ? '@page{margin:12mm}' : ''}`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bill ${esc(bill.billNo)} · ${esc(shop.name)}</title><meta name="robots" content="noindex"><style>${css}</style></head><body>
+<div class="rb"${thermal ? ` data-roll="${paper}"` : ''}>
+  <div class="rh"><h1>${esc(shop.name)}</h1>
+    ${phone ? `<div>Ph. No. : ${esc(phone).replace(/\s*[\/,]\s*/, ' /<br>')}</div>` : ''}
+    ${shop.gstin ? `<div>GSTIN : ${esc(shop.gstin)}</div>` : ''}
+  </div>
+  ${rule}
+  <div class="cn">Name: ${esc(bill.customerName)}</div>
+  ${rule}
+  ${bill.cancelled ? '<div class="void">CANCELLED</div>' : ''}
+  <div class="rm">
+    <span>Date: ${date}<br>${time}</span><b>${esc(order)}</b>
+    <span>${bill.byName ? `Cashier: ${esc(bill.byName)}` : ''}</span><span>Bill No.: ${esc(bill.billNo)}</span>
+  </div>
+  ${rule}
+  <table><thead><tr><th class="l" colspan="2">No.Item</th><th class="n q">Qty.</th><th class="n p">Price</th><th class="n a">Amount</th></tr></thead>
+  <tbody><tr><td class="rr" colspan="5">${rule}</td></tr>${rows}</tbody></table>
+  ${rule}
+  <div class="sum"><span>${looseQty ? '' : `Total Qty: ${qtyNum(totalQty)}`}</span><span>Sub Total</span><span>${money(bill.subtotalPaise)}</span></div>
+  ${bill.discountPaise > 0 ? line('Discount', `−${money(bill.discountPaise)}`) : ''}
+  ${rule}
+  <div class="sum gt"><span>Grand Total</span><span>${rupee(bill.totalPaise)}</span></div>
+  ${bill.returnedPaise > 0 ? line('Returned', `−${money(bill.returnedPaise)}`) : ''}
+  ${bill.duePaise > 0 ? line('To pay', money(bill.duePaise)) : ''}
+  ${rule}
+  <div class="th">${shop.footer ? esc(shop.footer) : '!! Thanks &amp; Visit Again !!'}</div>
+  ${opts.payUrl ? `<a class="pay" href="${esc(opts.payUrl)}">${esc(opts.payLabel || 'Pay by UPI')}</a>` : ''}
+</div></body></html>`;
+}
+
 /**
  * The invoice as HTML.
- * shop: { kind, name, address, phone, gstin, licenceNo, footer }  (kind 'restaurant': restaurant layout)
+ * shop: { kind, name, address, phone, gstin, licenceNo, footer }  (kind 'restaurant': the counter receipt above)
  * bill: { billNo, soldAt, timeZone, byName, orderType, tableNo, customerName, customerPhone, items[], subtotalPaise,
  *   discountPaise, totalPaise, returnedPaise, paidPaise, duePaise, paymentMode, paymentLabel, cancelled }
  *   each item: { name, detail, extra (batch text), qty, qtyLabel, unitLabel, pricePaise, totalPaise,
@@ -98,6 +187,7 @@ export function orderLabel(orderType, tableNo) {
  * opts: { paper: 'screen' | 'a4' | '80' | '58', payUrl, payLabel }
  */
 export function invoiceHtml(shop, bill, opts = {}) {
+  if (shop.kind === 'restaurant') return restaurantBillHtml(shop, bill, opts);
   const paper = opts.paper || 'screen';
   const thermal = paper === '58' || paper === '80';
   const tz = bill.timeZone || 'Asia/Kolkata';
@@ -107,11 +197,8 @@ export function invoiceHtml(shop, bill, opts = {}) {
   const totalQty = bill.items.reduce((s, l) => s + (l.unitLabel ? 1 : l.qty), 0);
   const looseQty = bill.items.some((l) => l.unitLabel);
   const title = shop.gstin ? 'Tax Invoice' : 'Bill';
-  // Restaurants: numbered lines, the table or takeaway, "Cashier", "Grand Total", "Visit again".
-  const restaurant = shop.kind === 'restaurant';
-  const order = orderLabel(bill.orderType, bill.tableNo);
 
-  const rows = bill.items.map((l, i) => `<tr>${restaurant ? `<td class="no">${i + 1}</td>` : ''}
+  const rows = bill.items.map((l) => `<tr>
     <td class="desc"><div class="nm">${esc(l.name)}</div>${[
       l.detail, l.extra, l.hsn && shop.gstin ? `HSN ${l.hsn}${l.gstRate != null ? ` · GST ${l.gstRate}%` : ''}` : '',
       l.returnedQty ? `${l.returnedLabel || qtyNum(l.returnedQty)} returned` : '',
@@ -152,9 +239,7 @@ export function invoiceHtml(shop, bill, opts = {}) {
   .cust div{font-weight:700;font-size:15px}.cust .r{text-align:right}.cust .ph{font-family:ui-monospace,Menlo,Consolas,monospace}
   table{width:100%;border-collapse:collapse}
   .items th{color:#1B4FA8;font-size:12px;letter-spacing:.04em;text-transform:uppercase;text-align:right;padding:6px 4px;border-bottom:1.5px dashed #C3C6D1}
-  .items th:first-child,.items th.l{text-align:left}
-  .items .no{width:1.6em;color:#43474F;padding-right:2px}
-  .order{font-weight:800;font-family:inherit!important}
+  .items th:first-child{text-align:left}
   .items td{padding:10px 4px;border-bottom:1px dashed #E0E3E5;vertical-align:top;font-size:14px}
   .items .q{text-align:center;color:#43474F;white-space:nowrap}
   .n{text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace;white-space:nowrap}
@@ -212,8 +297,7 @@ export function invoiceHtml(shop, bill, opts = {}) {
     <div class="title">${title}</div>
     <div class="meta">
       <span>Bill No: <b>${esc(bill.billNo)}</b></span><span class="r">Date: <b>${fmtDate(sold, tz)}</b></span>
-      <span>${bill.byName ? `${restaurant ? 'Cashier' : 'Billed by'}: <b style="font-family:inherit">${esc(bill.byName)}</b>` : ''}</span><span class="r">Time: <b>${fmtTime(sold, tz)}</b></span>
-      ${order ? `<span><b class="order">${esc(order)}</b></span><span></span>` : ''}
+      <span>${bill.byName ? `Billed by: <b style="font-family:inherit">${esc(bill.byName)}</b>` : ''}</span><span class="r">Time: <b>${fmtTime(sold, tz)}</b></span>
     </div>
     ${bill.cancelled ? '<div class="void">CANCELLED</div>' : ''}
     ${bill.customerName || bill.customerPhone ? `<hr><div class="cust">
@@ -221,10 +305,10 @@ export function invoiceHtml(shop, bill, opts = {}) {
       ${bill.customerPhone ? `<div class="r"><small>Phone number</small><span class="ph">${esc(bill.customerPhone)}</span></div>` : ''}
     </div>` : ''}
     <hr>
-    <table class="items"><thead><tr>${restaurant ? '<th>No.</th><th class="l">Item</th>' : '<th>Item description</th>'}<th>Qty</th><th>${restaurant ? 'Price' : 'Rate'}</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table>
+    <table class="items"><thead><tr><th>Item description</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="count"><span>Items: <b>${bill.items.length}</b>${looseQty ? '' : ` &nbsp;|&nbsp; Total Qty: <b>${qtyNum(totalQty)}</b>`}</span><span>${gst ? 'Incl. of all taxes' : ''}</span></div>
     ${after}
-    <div class="total"><span>${restaurant ? 'Grand Total' : 'Total amount'}</span><span>${rupee(bill.totalPaise)}</span></div>
+    <div class="total"><span>Total amount</span><span>${rupee(bill.totalPaise)}</span></div>
     ${settle}
     <div class="paid"><span>${bill.paymentMode === 'credit' ? (bill.duePaise > 0 ? 'On credit (pay later)' : 'Paid') : `Paid via ${esc(bill.paymentLabel || bill.paymentMode)}`}</span>${saved > 0 ? `<span class="saved">You Saved ${rupee(saved)}</span>` : ''}</div>
     ${opts.payUrl ? `<a class="pay" href="${esc(opts.payUrl)}">${esc(opts.payLabel || 'Pay by UPI')}</a>` : ''}
@@ -233,7 +317,7 @@ export function invoiceHtml(shop, bill, opts = {}) {
       <tbody>${gstRows}<tr class="t"><td>Total</td><td class="n">${money(gstTotal.taxable)}</td><td class="n">${money(gstTotal.cgst)}</td><td class="n">${money(gstTotal.sgst)}</td></tr></tbody></table></div>` : ''}
     <hr>
     <div class="bcw">${code128Svg(bill.billNo)}<div>${esc(bill.billNo)}</div></div>
-    ${restaurant && shop.footer ? '' : `<div class="thanks">${restaurant ? '!! Thanks &amp; Visit Again !!' : '* Thank you for shopping with us! *'}</div>`}
+    <div class="thanks">* Thank you for shopping with us! *</div>
     ${shop.footer ? `<div class="foot">${esc(shop.footer)}</div>` : ''}
   </div>
 </div></body></html>`;

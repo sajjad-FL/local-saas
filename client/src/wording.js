@@ -51,3 +51,12 @@ const WORDS = {
 };
 
 export const words = (type) => WORDS[type] || WORDS.gym;
+
+/** A shop that uses Quivom as billing software (New sale, Bills, Stock): no fee, attendance or reminder settings. */
+export const isBillingShop = (biz) => biz?.type === 'shop' && !!biz.addons?.shopInventory;
+
+/** Attendance shows unless the owner switched it off; a billing shop never has it. */
+export const usesAttendance = (biz) => biz.attendanceEnabled !== false && !isBillingShop(biz);
+
+/** The Sales page (packs, services): a billing shop sells with New sale instead. */
+export const usesSales = (biz) => biz.salesEnabled !== false && !isBillingShop(biz);

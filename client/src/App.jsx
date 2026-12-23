@@ -1,11 +1,12 @@
-import { useState, useEffect, createContext, useContext, lazy, Suspense } from 'react';
+import { useState, useEffect, createContext, useContext, lazy, Suspense, useLayoutEffect } from 'react';
 import { Routes, Route, NavLink, Link, Navigate, useLocation } from 'react-router-dom';
 import { useQuery, useIsFetching, useIsMutating } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'framer-motion';
 import { api, userId } from './api.js';
+import { toast } from './toast.jsx';
 import DownloadConfirm from './DownloadConfirm.jsx';
 import { ConfirmHost } from './confirm.jsx';
-import { words } from './wording.js';
+import { words, isBillingShop, usesAttendance, usesSales } from './wording.js';
 import {
   HomeIcon,
   UsersIcon,
@@ -79,7 +80,8 @@ const Offers = lazy(() => import('./pages/billing/Offers.jsx'));
 const Offer = lazy(() => import('./pages/billing/Offers.jsx').then((m) => ({ default: m.Offer })));
 const ShopSettings = lazy(() => import('./pages/billing/ShopSettings.jsx'));
 
-import { BizContext, ThemeContext, useBiz, useTheme } from './contexts.js';
+import { shopProfile } from './billing/shopKind.js';
+import { BizContext, ThemeContext, savedColor, useBiz, useTheme } from './contexts.js';
 
 // QEVION shops: the rest of the app's screens, after New sale and Bills.
 const SHOP_MENU = [
@@ -102,6 +104,12 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('theme', theme);
   }, [theme]);
+
+  const [color, setColorState] = useState(savedColor);
+  const setColor = (key) => {
+    setColorState(key);
+    try { localStorage.setItem('color', key); } catch { /* private mode: it lasts until the page closes */ }
+  };
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
@@ -137,7 +145,7 @@ export default function App() {
   if (!token) {
     const onLogin = (t) => { localStorage.setItem('token', t); setToken(t); };
     return (
-      <ThemeContext.Provider value={{ theme, toggleTheme }}>
+      <ThemeContext.Provider value={{ theme, toggleTheme, color, setColor }}>
         <Suspense fallback={<Loader page />}>
           <Routes>
             <Route path="/" element={<Landing />} />
@@ -151,7 +159,7 @@ export default function App() {
   }
 
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, toggleTheme, color, setColor }}>
       <Shell onLogout={() => { localStorage.clear(); setToken(null); }} />
       <ConfirmHost />
     </ThemeContext.Provider>
@@ -170,7 +178,12 @@ function Shell({ onLogout }) {
     document.body.style.overflow = 'hidden';
     return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = ''; };
   }, [navOpen]);
-  const { theme, toggleTheme } = useTheme();
+  const { theme, toggleTheme, color } = useTheme();
+  // only while signed in: the website and sign-in keep the brand's own colours
+  useLayoutEffect(() => {
+    document.documentElement.setAttribute('data-color', color);
+    return () => document.documentElement.removeAttribute('data-color');
+  }, [color]);
   const { data: businesses, refetch } = useQuery({ queryKey: ['businesses'], queryFn: () => api('/businesses') });
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => api('/me'), staleTime: 5 * 60000 });
 
@@ -210,10 +223,18 @@ function Shell({ onLogout }) {
   const activeCount = (membersList || []).filter((m) => m.status === 'active').length;
 
   const typeConfig = BIZ_TYPES[biz.type] || BIZ_TYPES.gym;
-  const attendanceOn = biz.attendanceEnabled !== false;
+  const attendanceOn = usesAttendance(biz);
   const isHostel = biz.type === 'hostel';
   // QEVION: the shop bills here too (New sale, Bills), the same bills as the phone app
   const billingOn = !!biz.addons?.shopInventory;
+  // Only a billing counter: it opens on New sale, with no dashboard, plan customers, enquiries or old Sales page in the menu.
+  const billingShop = isBillingShop(biz);
+  // Restaurants have no customer dues, so their customers page is just "Customers".
+  const allShopMenu = biz.shopKind === 'restaurant' ? SHOP_MENU.map((m) => (m.to === '/billing/customers' ? { ...m, label: 'Customers', icon: UsersIcon } : m)) : SHOP_MENU;
+  // A billing shop doesn't send offers. A restaurant has no dues to collect or suppliers to pay;
+  // other shops still need those two pages for credit.
+  const hiddenShopPages = [billingShop && '/billing/offers', ...(billingShop && biz.shopKind === 'restaurant' ? ['/billing/customers', '/billing/suppliers'] : [])];
+  const shopMenu = allShopMenu.filter((m) => !hiddenShopPages.includes(m.to));
   const TypeIcon = typeConfig.icon;
   // sidebar business card: initials, then "Gym · 24 members"
   const bizInitials = (biz.name || '?').trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
@@ -228,8 +249,9 @@ function Shell({ onLogout }) {
     if (path.startsWith('/setup')) return 'Setup';
     if (path.startsWith('/sales')) return 'Sales';
     if (path.startsWith('/billing/new')) return 'New sale';
+    if (path === '/billing/stock/new') return `Stock / Add ${shopProfile(biz.shopKind).item}`;
     if (path.startsWith('/billing/stock')) return 'Stock';
-    if (path.startsWith('/billing/customers')) return 'Customers & dues';
+    if (path.startsWith('/billing/customers')) return biz.shopKind === 'restaurant' ? 'Customers' : 'Customers & dues';
     if (path.startsWith('/billing/suppliers')) return 'Suppliers';
     if (path.startsWith('/billing/reports')) return 'Shop reports';
     if (path.startsWith('/billing/offers')) return 'Offers';
@@ -257,38 +279,44 @@ function Shell({ onLogout }) {
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
             </button>
           </div>
-          <div className="sidebar-header">
-            <div className="business-card-switch">
-              <span className="business-icon-badge" aria-hidden="true">{bizInitials}</span>
-              <div className="business-meta">
-                <div className="business-title">{biz.name}</div>
-                <div className="business-type-tag">{bizKind} · {activeCount} {words(biz.type).member}{activeCount === 1 ? '' : 's'}</div>
+          {/* A billing shop has no shop box here: the name is at the top of the page and shops are switched in
+              Settings. A paused shop can't open Settings, so it keeps the box when there is another shop to go to. */}
+          {(!billingShop || (biz.status === 'suspended' && businesses.length > 1)) && (
+            <div className="sidebar-header">
+              <div className="business-card-switch">
+                <span className="business-icon-badge" aria-hidden="true">{bizInitials}</span>
+                <div className="business-meta">
+                  <div className="business-title">{biz.name}</div>
+                  <div className="business-type-tag">{billingShop ? bizKind : `${bizKind} · ${activeCount} ${words(biz.type).member}${activeCount === 1 ? '' : 's'}`}</div>
+                </div>
+                {businesses.length > 1 && (
+                  <svg className="business-switch-chevrons" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m7 15 5 5 5-5M7 9l5-5 5 5" /></svg>
+                )}
+                {businesses.length > 1 && (
+                  <select
+                    className="business-select-native"
+                    aria-label="Switch business"
+                    value={biz._id}
+                    onChange={(e) => {
+                      localStorage.setItem('bizId', e.target.value);
+                      window.location.assign('/');
+                    }}>
+                    {businesses.map((b) => (
+                      <option key={b._id} value={b._id}>{b.name}</option>
+                    ))}
+                  </select>
+                )}
               </div>
-              {businesses.length > 1 && (
-                <svg className="business-switch-chevrons" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m7 15 5 5 5-5M7 9l5-5 5 5" /></svg>
-              )}
-              {businesses.length > 1 && (
-                <select
-                  className="business-select-native"
-                  aria-label="Switch business"
-                  value={biz._id}
-                  onChange={(e) => {
-                    localStorage.setItem('bizId', e.target.value);
-                    window.location.assign('/');
-                  }}>
-                  {businesses.map((b) => (
-                    <option key={b._id} value={b._id}>{b.name}</option>
-                  ))}
-                </select>
-              )}
             </div>
-          </div>
+          )}
 
           <nav className="sidebar-nav" aria-label="Main">
-            <NavLink to="/" end className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
-              <HomeIcon size={18} />
-              <span>Dashboard</span>
-            </NavLink>
+            {!billingShop && (
+              <NavLink to="/" end className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
+                <HomeIcon size={18} />
+                <span>Dashboard</span>
+              </NavLink>
+            )}
             {billingOn && (
               <>
                 <NavLink to="/billing/new" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
@@ -299,7 +327,7 @@ function Shell({ onLogout }) {
                   <ReceiptIcon size={18} />
                   <span>Bills</span>
                 </NavLink>
-                {SHOP_MENU.map((m) => (
+                {shopMenu.map((m) => (
                   <NavLink key={m.to} to={m.to} className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
                     <m.icon size={18} />
                     <span>{m.label}</span>
@@ -307,10 +335,12 @@ function Shell({ onLogout }) {
                 ))}
               </>
             )}
-            <NavLink to="/members" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
-              <UsersIcon size={18} />
-              <span>{memberWord}</span>
-            </NavLink>
+            {!billingShop && (
+              <NavLink to="/members" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
+                <UsersIcon size={18} />
+                <span>{memberWord}</span>
+              </NavLink>
+            )}
             {isHostel && (
               <NavLink to="/rooms" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
                 <DoorIcon size={18} />
@@ -323,20 +353,26 @@ function Shell({ onLogout }) {
                 <span>Attendance</span>
               </NavLink>
             )}
-            <NavLink to="/enquiries" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
-              <UserPlusIcon size={18} />
-              <span>Enquiries</span>
-            </NavLink>
-            <NavLink to="/reports" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
-              <BarChartIcon size={18} />
-              <span>Money</span>
-            </NavLink>
-            <NavLink to="/setup" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
-              <SlidersHorizontalIcon size={18} />
-              <span>Setup</span>
-              {businesses.length > 1 && <span className="sidebar-count" title={`${businesses.length} outlets`}>{businesses.length}</span>}
-            </NavLink>
-            {biz.salesEnabled !== false && (
+            {!billingShop && (
+              <NavLink to="/enquiries" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
+                <UserPlusIcon size={18} />
+                <span>Enquiries</span>
+              </NavLink>
+            )}
+            {!billingShop && (
+              <>
+                <NavLink to="/reports" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
+                  <BarChartIcon size={18} />
+                  <span>Money</span>
+                </NavLink>
+                <NavLink to="/setup" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
+                  <SlidersHorizontalIcon size={18} />
+                  <span>Setup</span>
+                  {businesses.length > 1 && <span className="sidebar-count" title={`${businesses.length} outlets`}>{businesses.length}</span>}
+                </NavLink>
+              </>
+            )}
+            {usesSales(biz) && (
               <NavLink to="/sales" className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}>
                 <TagIcon size={18} />
                 <span>Sales</span>
@@ -387,7 +423,7 @@ function Shell({ onLogout }) {
             <button type="button" className="menu-btn" aria-label="Open menu" aria-controls="app-menu" aria-expanded={navOpen} onClick={() => setNavOpen(true)}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
             </button>
-            <Link to="/setup?tab=outlets" className="brand brand-link" title="Your outlets" style={{ position: 'relative', minWidth: 0, flex: '1 1 auto' }}>
+            <Link to={billingShop ? '/billing/new' : '/setup?tab=outlets'} className="brand brand-link" title={billingShop ? 'New sale' : 'Your outlets'} style={{ position: 'relative', minWidth: 0, flex: '1 1 auto' }}>
               <span className="brand-mark">
                 <TypeIcon size={18} />
               </span>
@@ -396,7 +432,7 @@ function Shell({ onLogout }) {
                 <span className="brand-sep">/</span>
                 <span className="brand-badge">{getPageTitle(location.pathname)}</span>
               </div>
-              <ChevronDownIcon size={14} className="brand-chev" aria-hidden="true" />
+              {!billingShop && <ChevronDownIcon size={14} className="brand-chev" aria-hidden="true" />}
             </Link>
 
             <div className="topbar-actions">
@@ -423,17 +459,17 @@ function Shell({ onLogout }) {
           {/* phones: every left-menu item in one swipeable row under the top bar, on every page */}
           <nav className="db-tabs app-menu-row" aria-label="Go to">
             {[
-              { to: '/', label: 'Dashboard', icon: HomeIcon },
+              !billingShop && { to: '/', label: 'Dashboard', icon: HomeIcon },
               billingOn && { to: '/billing/new', label: 'New sale', icon: ScanBarcodeIcon },
               billingOn && { to: '/billing/bills', label: 'Bills', icon: ReceiptIcon },
-              ...(billingOn ? SHOP_MENU : []),
-              { to: '/members', label: memberWord, icon: UsersIcon },
+              ...(billingOn ? shopMenu : []),
+              !billingShop && { to: '/members', label: memberWord, icon: UsersIcon },
               isHostel && { to: '/rooms', label: 'Rooms', icon: DoorIcon },
               attendanceOn && { to: '/attendance', label: 'Attendance', icon: CalendarCheckIcon },
-              { to: '/enquiries', label: 'Enquiries', icon: UserPlusIcon },
-              { to: '/reports', label: 'Money', icon: BarChartIcon },
-              { to: '/setup', label: 'Setup', icon: SlidersHorizontalIcon },
-              biz.salesEnabled !== false && { to: '/sales', label: 'Sales', icon: TagIcon },
+              !billingShop && { to: '/enquiries', label: 'Enquiries', icon: UserPlusIcon },
+              !billingShop && { to: '/reports', label: 'Money', icon: BarChartIcon },
+              !billingShop && { to: '/setup', label: 'Setup', icon: SlidersHorizontalIcon },
+              usesSales(biz) && { to: '/sales', label: 'Sales', icon: TagIcon },
               { to: '/settings', label: 'Settings', icon: SettingsIcon },
             ].filter(Boolean).map((m) => (
               <NavLink key={m.to} to={m.to} end={m.to === '/'} className={({ isActive }) => `db-tab${isActive ? ' on' : ''}`}
@@ -463,7 +499,7 @@ function Shell({ onLogout }) {
             {biz.status === 'suspended' ? <PausedBusiness biz={biz} me={me} others={businesses.length > 1} /> : (
             <Suspense fallback={<div className="card skeleton" style={{ minHeight: 220 }} aria-hidden="true" />}>
             <Routes>
-              <Route path="/" element={<Dashboard />} />
+              <Route path="/" element={billingShop ? <Navigate to="/billing/new" replace /> : <Dashboard />} />
               <Route path="/members" element={<Members />} />
               <Route path="/members/:id" element={<MemberDetail />} />
               <Route path="/reports" element={<Reports />} />
@@ -565,6 +601,7 @@ function CreateBusiness({ onCreated }) {
     try {
       const b = await api('/businesses', { method: 'POST', body: form });
       localStorage.setItem('bizId', b._id);
+      toast(`${b.name || form.name} is ready.`);
       onCreated();
     } catch (err) {
       setError(err.message);

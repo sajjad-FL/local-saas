@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, waLink, rupees, remindMsg, can, ADD, EDIT, DELETE } from '../api.js';
+import { usesAttendance, usesSales } from '../wording.js';
 import { useBiz } from '../contexts.js';
 import { confirmAction } from '../confirm.jsx';
 import { AnimatePresence } from 'framer-motion';
@@ -44,12 +45,14 @@ export default function MemberDetail() {
     staleTime: Infinity,
   });
   const rotateShare = useMutation({
+    meta: { done: 'New link made. The old one no longer works.', fail: true },
     mutationFn: () => api(`/members/${id}/share`, { method: 'POST', body: { rotate: true } }),
     onSuccess: (data) => qc.setQueryData(['share', id], data),
   });
   const statementUrl = share?.token && `${location.origin}/s/${share.token}`;
 
   const pay = useMutation({
+    meta: { done: `${rupees(Number(amount))} received.` },
     mutationFn: () => api(`/members/${id}/payments`, { method: 'POST', body: { amount: Number(amount), mode } }),
     onSuccess: (payment) => {
       setLastPayment(payment);
@@ -59,6 +62,7 @@ export default function MemberDetail() {
   });
 
   const markLeft = useMutation({
+    meta: { done: 'Marked as left.', fail: true },
     mutationFn: () => api(`/members/${id}`, { method: 'PATCH', body: { status: 'left' } }),
     onSuccess: () => {
       qc.invalidateQueries();
@@ -67,11 +71,13 @@ export default function MemberDetail() {
   });
 
   const reversePayment = useMutation({
+    meta: { done: 'Payment removed.', fail: true },
     mutationFn: (paymentId) => api(`/members/${id}/payments/${paymentId}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries(),
   });
 
   const pauseResume = useMutation({
+    meta: { done: (_, action) => (action === 'pause' ? 'Paused.' : 'Started again.'), fail: true },
     mutationFn: (action) => api(`/members/${id}/${action}`, { method: 'POST' }),
     onSuccess: () => qc.invalidateQueries(),
   });
@@ -134,7 +140,7 @@ export default function MemberDetail() {
     .find((d) => { if (paidLeft >= d.amount) { paidLeft -= d.amount; return false; } paidLeft = 0; return new Date(d.dueDate) <= new Date(); })?.dueDate : null;
   const today0 = new Date(new Date().toDateString());
   const daysLate = owingSince ? Math.max(0, Math.floor((today0 - new Date(new Date(owingSince).toDateString())) / 86400000)) : 0;
-  const showAttendance = biz.attendanceEnabled !== false;
+  const showAttendance = usesAttendance(biz);
   const isHostel = biz.type === 'hostel';
   const tabs = [
     { id: 'overview', label: 'Overview' },
@@ -220,7 +226,7 @@ export default function MemberDetail() {
               <CheckIcon size={15} /> Record payment
             </button>
           )}
-          {isActive && canAdd && biz.salesEnabled !== false && catalogue?.length > 0 && (
+          {isActive && canAdd && usesSales(biz) && catalogue?.length > 0 && (
             <button type="button" className="btn-secondary md-sell" onClick={() => setSelling(true)}>
               <TagIcon size={15} /> Sell
             </button>
@@ -512,6 +518,7 @@ function DepositNotice({ member }) {
         noticeGivenOn: form.noticeGivenOn || null,
       },
     }),
+    meta: { done: 'Details saved.' },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['member', member._id] }),
   });
 
@@ -542,7 +549,6 @@ function DepositNotice({ member }) {
           </Field>
         </div>
         <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
-          {save.isSuccess && <span className="small green-text">Saved</span>}
           {save.error && <span className="small red-text" role="alert">{save.error.message}</span>}
           <button disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save'}</button>
         </div>

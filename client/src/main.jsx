@@ -1,14 +1,21 @@
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MotionConfig } from 'framer-motion';
 import App from './App.jsx';
+import { ToastHost, toast } from './toast.jsx';
 import './styles.css';
+import './themes.css';
 
 // Moving between pages reuses what was already loaded instead of asking the server again.
 // Anything that changes data invalidates the queries it affects, so this never shows a
 // stale number after a save; it only stops re-fetching the same thing on every page switch.
 const queryClient = new QueryClient({
+  // a save says what it did in its meta (see toast.jsx)
+  mutationCache: new MutationCache({
+    onSuccess: (data, variables, _context, { meta }) => toast(typeof meta?.done === 'function' ? meta.done(data, variables) : meta?.done),
+    onError: (error, _variables, _context, { meta }) => { if (meta?.fail) toast.error(error.message); },
+  }),
   defaultOptions: {
     queries: {
       staleTime: 60_000, // fresh for a minute: switching tabs within it costs no request
@@ -29,6 +36,7 @@ createRoot(document.getElementById('root')).render(
     <BrowserRouter>
       <MotionConfig reducedMotion="user">
         <App />
+        <ToastHost />
       </MotionConfig>
     </BrowserRouter>
   </QueryClientProvider>

@@ -2,9 +2,10 @@ import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
+import { toast } from '../../toast.jsx';
 import { SearchIcon, TrashIcon, Loader } from '../../ui.jsx';
 import { shopApi, formatRupees, qtyLabel, parseRupeesInput, searchProducts, barcodeKey, isService, shopProfile, MODE_LABEL } from '../../billing/lib.js';
-import { useShopSettings, useShopProducts, PageHead, Field, Seg, Empty } from '../../billing/parts.jsx';
+import { useShopSettings, useShopProducts, PageHead, Field, Seg, Empty, takesDues } from '../../billing/parts.jsx';
 import '../../billing/billing.css';
 
 const MODES = ['cash', 'upi', 'card', 'other'].map((k) => ({ key: k, label: MODE_LABEL[k] }));
@@ -16,7 +17,7 @@ export default function StockIn() {
   const queryClient = useQueryClient();
   const { data: settings } = useShopSettings(biz._id);
   const { data: products, isLoading } = useShopProducts(biz._id);
-  const { data: suppliers } = useQuery({ queryKey: ['qv-suppliers', biz._id, ''], queryFn: () => shopApi(biz._id, '/suppliers') });
+  const { data: suppliers } = useQuery({ queryKey: ['qv-suppliers', biz._id, ''], queryFn: () => shopApi(biz._id, '/suppliers'), enabled: takesDues(biz) });
   const profile = shopProfile(settings?.shopKind);
   const [q, setQ] = useState('');
   const [lines, setLines] = useState([]); // { product, qty, cost, batchNo, expiry, mrp }
@@ -25,7 +26,6 @@ export default function StockIn() {
   const [billAmount, setBillAmount] = useState('');
   const [paid, setPaid] = useState('');
   const [mode, setMode] = useState('cash');
-  const [err, setErr] = useState(null);
   const [saving, setSaving] = useState(false);
   const search = useRef(null);
 
@@ -48,26 +48,25 @@ export default function StockIn() {
     const byCode = key.length >= 8 ? goods.find((p) => barcodeKey(p.barcode) === key) : null;
     if (byCode) return add(byCode);
     if (matches.length === 1) add(matches[0]);
-    else if (key.length >= 8) setErr(`No ${profile.item} has barcode ${q.trim()}. Add it on Stock first.`);
+    else if (key.length >= 8) toast.error(`No ${profile.item} has barcode ${q.trim()}. Add it on Stock first.`);
   }
 
   const set = (key, patch) => setLines((list) => list.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   async function save() {
-    setErr(null);
-    if (!lines.length) return setErr(`Add at least one ${profile.item}.`);
+    if (!lines.length) return toast.error(`Add at least one ${profile.item}.`);
     const items = [];
     for (const l of lines) {
       const qty = Number(l.qty);
-      if (!(qty > 0) || (l.product.unit === 'pcs' && !Number.isInteger(qty))) return setErr(`${l.product.name}: enter how many came.`);
+      if (!(qty > 0) || (l.product.unit === 'pcs' && !Number.isInteger(qty))) return toast.error(`${l.product.name}: enter how many came.`);
       const item = { productId: l.product.id, qty };
       if (l.cost.trim()) {
         const c = parseRupeesInput(l.cost);
-        if (c == null) return setErr(`${l.product.name}: the cost price isn’t a number.`);
+        if (c == null) return toast.error(`${l.product.name}: the cost price isn’t a number.`);
         item.costRupees = c;
       }
       if (l.product.tracksBatches) {
-        if (!l.batchNo.trim() || !l.expiry) return setErr(`${l.product.name}: enter the batch number and expiry.`);
+        if (!l.batchNo.trim() || !l.expiry) return toast.error(`${l.product.name}: enter the batch number and expiry.`);
         Object.assign(item, { batchNo: l.batchNo.trim(), expiry: l.expiry, ...(l.mrp.trim() ? { mrpRupees: parseRupeesInput(l.mrp) } : {}) });
       }
       items.push(item);
@@ -87,9 +86,10 @@ export default function StockIn() {
       const res = await shopApi(biz._id, '/stock-in', { method: 'POST', body });
       queryClient.invalidateQueries({ queryKey: ['qv-products', biz._id] });
       queryClient.invalidateQueries({ queryKey: ['qv-suppliers', biz._id] });
-      navigate(res.supplier ? `/billing/suppliers/${res.supplier.id}` : '/billing/stock', { state: { flash: `Stock in saved: ${res.items.length} ${res.items.length === 1 ? profile.item : profile.items}.` } });
+      toast(`Stock in saved: ${res.items.length} ${res.items.length === 1 ? profile.item : profile.items}.`);
+      navigate(res.supplier ? `/billing/suppliers/${res.supplier.id}` : '/billing/stock');
     } catch (x) {
-      setErr(x.message);
+      toast.error(x.message);
       setSaving(false);
     }
   }
@@ -104,7 +104,6 @@ export default function StockIn() {
         <Link to="/billing/stock" className="btn-secondary">Cancel</Link>
         <button type="button" className="btn qv-gold" onClick={() => void save()} disabled={saving || !lines.length}>{saving ? 'Saving…' : 'Save stock in'}</button>
       </PageHead>
-      {err && <div className="qv-error" role="alert">{err}</div>}
 
       <div className="qv-item-grid">
         <div className="qv-col">
@@ -157,7 +156,8 @@ export default function StockIn() {
         </div>
 
         <aside className="qv-col">
-          <section className="card qv-section">
+          {/* a restaurant has no Suppliers page, so nothing it would owe is recorded here */}
+          {takesDues(biz) && <section className="card qv-section">
             <h2>Supplier <small className="qv-muted">optional</small></h2>
             <p className="qv-muted qv-small">Add the supplier to keep track of what you owe them.</p>
             <Field label="Supplier">
@@ -175,7 +175,7 @@ export default function StockIn() {
                 {amount - paidP > 0 && <div className="qv-due"><span>You’ll owe {supplier.trim()}</span><b>{formatRupees(amount - paidP)}</b></div>}
               </>
             )}
-          </section>
+          </section>}
           <div className="card qv-section">
             <div className="qv-bline"><span>{profile.items[0].toUpperCase() + profile.items.slice(1)}</span><b>{lines.length}</b></div>
             <div className="qv-bline total"><span>Cost of this stock</span><b>{formatRupees(costed)}</b></div>

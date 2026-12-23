@@ -32,6 +32,8 @@ export const serializeListItem = listItem;
 export function sellFields(p) {
   return {
     wholesalePricePaise: p.wholesalePricePaise ?? null,
+    kgPricePaise: p.kgPricePaise ?? null, // also sold by weight
+    kgCostPaise: p.kgCostPaise ?? null,
     packs: (p.packs || []).map((k) => ({
       name: k.name,
       size: k.size,
@@ -50,7 +52,7 @@ export function sellFields(p) {
 }
 
 // The fields a catalog row needs (list, sync, dashboard).
-export const LIST_SELECT = 'name barcode pricePaise costPaise unit stockQty reorderLevel brand category sku color imageUrl wholesalePricePaise packs kind favorite tracksBatches batches gstRate hsn mrpPaise neverStocked createdAt updatedAt';
+export const LIST_SELECT = 'name barcode pricePaise costPaise unit stockQty reorderLevel brand category sku color imageUrl wholesalePricePaise kgPricePaise kgCostPaise packs kind favorite tracksBatches batches gstRate hsn mrpPaise neverStocked createdAt updatedAt';
 
 // Out or low only counts items that have had stock at least once.
 export const STOCKED = { neverStocked: { $ne: true } };
