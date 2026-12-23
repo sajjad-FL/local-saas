@@ -1,0 +1,13 @@
+/* Short messages at the top of the screen (toast.jsx). */
+.toasts { position: fixed; z-index: 1000; top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.toast { --tone: var(--green); pointer-events: auto; display: flex; align-items: center; gap: 10px; max-width: 460px; min-height: 42px; padding: 8px 8px 8px 12px; border: 1px solid color-mix(in srgb, var(--tone) 35%, var(--border)); border-radius: 10px; background: var(--card-bg); color: var(--text); font-size: 13.5px; font-weight: 500; line-height: 1.4; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16); }
+.toast.error { --tone: #C62F25; }
+.toast.warn { --tone: #B45309; }
+.toast.info { --tone: #475569; }
+.toast-mark { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--tone); color: #fff; font-size: 13px; font-weight: 700; line-height: 1; }
+.toast-text { min-width: 0; overflow-wrap: anywhere; }
+.toast .toast-x { flex: none; display: grid; place-items: center; width: 28px; height: 28px; min-height: 0; margin-left: 4px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--text-3); }
+.toast .toast-x:hover { background: var(--bg-subtle); color: var(--text); }
+.toast .toast-undo { flex: none; min-height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: var(--primary-soft); color: var(--primary-ink); font-size: 13px; font-weight: 600; }
+.toast .toast-undo:hover { background: var(--primary-soft) !important; color: var(--primary-ink) !important; text-decoration: underline; }
+@media print { .toasts { display: none; } }

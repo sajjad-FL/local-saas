@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, rupees } from '../api.js';
+import { toast } from '../toast.jsx';
 import { copyNumbers } from '../roomNumbers.js';
 import { confirmAction } from '../confirm.jsx';
 import { BuildingIcon, BedIcon, PlusIcon, XIcon, CheckIcon, TrashIcon, EditIcon, Field, ChevronIcon } from '../ui.jsx';
@@ -95,17 +96,18 @@ export default function HostelProperty({ biz, step }) {
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null); // the room being edited
   const refresh = () => { qc.invalidateQueries({ queryKey: ['groups', biz._id] }); qc.invalidateQueries({ queryKey: ['rooms', biz._id] }) };
-  const run = (fn) => async (...args) => {
+  // done: what the toast says, or a function of the same arguments
+  const run = (done, fn) => async (...args) => {
     setError('');
-    try { await fn(...args); refresh(); return true; } catch (e) { setError(e.message); refresh(); return false; }
+    try { await fn(...args); toast(typeof done === 'function' ? done(...args) : done); refresh(); return true; } catch (e) { setError(e.message); refresh(); return false; }
   };
 
-  const addBuilding = run(async () => { await api(gPath, { method: 'POST', body: { name } }); setName(''); setAddingBuilding(false); });
+  const addBuilding = run(`${name} added.`, async () => { await api(gPath, { method: 'POST', body: { name } }); setName(''); setAddingBuilding(false); });
   const removeBuilding = async (g) => (await confirmAction({
     title: `Delete ${g.name}?`, message: 'The building is removed from your setup.', confirmText: 'Delete building', danger: true,
-  })) && run(() => api(`${gPath}/${g._id}`, { method: 'DELETE' }))();
+  })) && run(`${g.name} deleted.`, () => api(`${gPath}/${g._id}`, { method: 'DELETE' }))();
   // a new floor, optionally with another floor's rooms (same beds and rent, next numbers)
-  const addFloor = run(async (g, floorName, copy) => {
+  const addFloor = run((_, floorName) => `${floorName} added.`, async (g, floorName, copy) => {
     const updated = await api(`${gPath}/${g._id}/floors`, { method: 'POST', body: { name: floorName } });
     const floor = updated.floors.find((f) => f.name.toLowerCase() === floorName.trim().toLowerCase());
     if (!copy || !floor) return;
@@ -115,16 +117,16 @@ export default function HostelProperty({ biz, step }) {
   });
   const removeFloor = async (g, f) => (await confirmAction({
     title: `Delete ${f.name} of ${g.name}?`, message: 'The floor is removed from your setup.', confirmText: 'Delete floor', danger: true,
-  })) && run(() => api(`${gPath}/${g._id}/floors/${f._id}`, { method: 'DELETE' }))();
+  })) && run(`${f.name} deleted.`, () => api(`${gPath}/${g._id}/floors/${f._id}`, { method: 'DELETE' }))();
   const removeRoom = async (r) => (await confirmAction({
     title: `Delete room ${r.roomNo}?`,
     message: `Its ${r.capacity} bed${r.capacity === 1 ? '' : 's'} are removed from your setup. Past tenants keep their payment history.`,
     confirmText: 'Delete room', danger: true,
-  })) && run(() => api(`${rPath}/${r._id}`, { method: 'DELETE' }))();
-  const renameBuilding = run((g, newName) => api(`${gPath}/${g._id}`, { method: 'PATCH', body: { name: newName } }));
-  const renameFloor = run((g, f, newName) => api(`${gPath}/${g._id}/floors/${f._id}`, { method: 'PATCH', body: { name: newName } }));
+  })) && run(`Room ${r.roomNo} deleted.`, () => api(`${rPath}/${r._id}`, { method: 'DELETE' }))();
+  const renameBuilding = run('Name changed.', (g, newName) => api(`${gPath}/${g._id}`, { method: 'PATCH', body: { name: newName } }));
+  const renameFloor = run('Name changed.', (g, f, newName) => api(`${gPath}/${g._id}/floors/${f._id}`, { method: 'PATCH', body: { name: newName } }));
   // several rooms in one go ("101-110"): added one by one, stopping at the first problem
-  const addRooms = run(async (g, f, numbers, capacity, bedRent) => {
+  const addRooms = run((_, __, numbers) => (numbers.length === 1 ? `Room ${numbers[0]} added.` : `${numbers.length} rooms added.`), async (g, f, numbers, capacity, bedRent) => {
     for (const roomNo of numbers) {
       await api(rPath, { method: 'POST', body: { groupId: g?._id, floorId: f?._id, roomNo, capacity, bedRent } });
     }
@@ -226,6 +228,7 @@ export function EditRoom({ room, groups, path, onClose, onSaved }) {
     setBusy(true); setError('');
     try {
       await api(path, { method: 'PATCH', body: { roomNo, capacity: Number(capacity), bedRent: bedRent === '' ? null : Number(bedRent), groupId: groupId || null, floorId: floorId || null } });
+      toast(`Room ${roomNo} saved.`);
       onSaved();
     } catch (err) {
       setError(err.message);

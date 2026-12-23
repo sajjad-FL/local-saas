@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
+import { toast } from '../../toast.jsx';
 import { confirmAction } from '../../confirm.jsx';
 import { Loader, WhatsAppIcon, EditIcon, TrashIcon, RupeeIcon, PlusIcon } from '../../ui.jsx';
 import { shopApi, formatRupees, formatWhen, MODE_LABEL, parseRupeesInput, newClientId } from '../../billing/lib.js';
@@ -18,12 +19,10 @@ export default function Supplier() {
   const biz = useBiz();
   const { id } = useParams();
   const navigate = useNavigate();
-  const { state } = useLocation();
   const queryClient = useQueryClient();
   const { data: settings } = useShopSettings(biz._id);
   const { data, error } = useQuery({ queryKey: ['qv-supplier', biz._id, id], queryFn: () => shopApi(biz._id, `/suppliers/${id}`) });
   const [modal, setModal] = useState(null); // 'pay' | 'bill' | 'edit'
-  const [msg, setMsg] = useState(state?.flash ?? null);
 
   if (error) return <div className="qv-empty card"><h2>Could not open this supplier</h2><p>{error.message}</p><Link className="btn" to="/billing/suppliers">Suppliers</Link></div>;
   if (!data || !settings) return <Loader label="Opening" />;
@@ -38,7 +37,7 @@ export default function Supplier() {
   async function undo(x) {
     const ok = await confirmAction({ title: `Undo this ${KIND[x.kind].toLowerCase()} of ${formatRupees(x.amountPaise)}?`, message: 'What you owe goes back to what it was before it. Stock does not change.', confirmText: 'Undo', danger: true });
     if (!ok) return;
-    try { await shopApi(biz._id, `/suppliers/${s.id}/entries/${x.id}`, { method: 'DELETE' }); refresh(); } catch (e) { setMsg(e.message); }
+    try { await shopApi(biz._id, `/suppliers/${s.id}/entries/${x.id}`, { method: 'DELETE' }); refresh(); toast(`${KIND[x.kind]} undone.`); } catch (e) { toast.error(e.message); }
   }
   async function remove() {
     const ok = await confirmAction({ title: `Delete ${s.name}?`, message: 'Their account goes too. This can’t be undone.', confirmText: 'Delete', danger: true });
@@ -46,8 +45,9 @@ export default function Supplier() {
     try {
       await shopApi(biz._id, `/suppliers/${s.id}`, { method: 'DELETE' });
       queryClient.invalidateQueries({ queryKey: ['qv-suppliers', biz._id] });
+      toast(`${s.name} deleted.`);
       navigate('/billing/suppliers', { replace: true });
-    } catch (e) { setMsg(e.message); }
+    } catch (e) { toast.error(e.message); }
   }
 
   return (
@@ -58,7 +58,6 @@ export default function Supplier() {
         <button type="button" className="btn-secondary" onClick={() => setModal('bill')}><PlusIcon size={15} /> Add their bill</button>
         <button type="button" className="btn qv-gold" onClick={() => setModal('pay')}><RupeeIcon size={15} /> Pay</button>
       </PageHead>
-      {msg && <div className="qv-toast ok" role="status">{msg}</div>}
 
       <div className="card qv-stats">
         <Stat label={s.balancePaise < 0 ? 'Your advance with them' : 'You owe'} value={formatRupees(Math.abs(s.balancePaise))} tone={s.balancePaise > 0 ? 'amber' : s.balancePaise < 0 ? 'green' : null} />
@@ -99,7 +98,7 @@ export default function Supplier() {
           onSave={async (body) => {
             const res = await shopApi(biz._id, `/suppliers/${s.id}/payments`, { method: 'POST', body });
             setModal(null);
-            setMsg(`Paid ${formatRupees(Math.round(body.amountRupees * 100))}. ${res.supplier.balancePaise > 0 ? `You still owe ${formatRupees(res.supplier.balancePaise)}.` : 'Nothing owed now.'}`);
+            toast(`Paid ${formatRupees(Math.round(body.amountRupees * 100))}. ${res.supplier.balancePaise > 0 ? `You still owe ${formatRupees(res.supplier.balancePaise)}.` : 'Nothing owed now.'}`);
             refresh();
           }}
         />
@@ -112,7 +111,7 @@ export default function Supplier() {
           onSave={async (body) => {
             await shopApi(biz._id, `/suppliers/${s.id}/bills`, { method: 'POST', body });
             setModal(null);
-            setMsg('Their bill is added.');
+            toast('Their bill is added.');
             refresh();
           }}
         />
@@ -124,6 +123,7 @@ export default function Supplier() {
           onClose={() => setModal(null)}
           onSave={async (body) => {
             await shopApi(biz._id, `/suppliers/${s.id}`, { method: 'PATCH', body });
+            toast('Supplier details saved.');
             setModal(null);
             refresh();
           }}

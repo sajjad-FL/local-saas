@@ -1,17 +1,19 @@
 import { useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
-import { PlusIcon, SearchIcon, Loader, TruckIcon, TagIcon, PrinterIcon, ClockIcon } from '../../ui.jsx';
+import { toast } from '../../toast.jsx';
+import { confirmAction } from '../../confirm.jsx';
+import { PlusIcon, SearchIcon, Loader, TruckIcon, TagIcon, PrinterIcon, ClockIcon, EditIcon, TrashIcon } from '../../ui.jsx';
 import { shopApi, formatRupees, qtyLabel, perUnit, searchProducts, isService, neverStocked, shopProfile, cap, stockState } from '../../billing/lib.js';
-import { useShopSettings, useShopProducts, PageHead, Tabs, Empty, canManage } from '../../billing/parts.jsx';
+import { useShopSettings, useShopProducts, PageHead, Chips, Empty, canManage } from '../../billing/parts.jsx';
+import MenuStock from '../../billing/MenuStock.jsx';
 import '../../billing/billing.css';
 
 /** Stock: every item with its price and count; find, filter, and the stock jobs (stock in, rates, expiry, labels). */
 export default function Stock() {
   const biz = useBiz();
   const navigate = useNavigate();
-  const { state } = useLocation();
   const [params, setParams] = useSearchParams();
   const filter = params.get('filter') || 'all';
   const category = params.get('category') || '';
@@ -21,6 +23,25 @@ export default function Stock() {
   const { data: summary } = useQuery({ queryKey: ['qv-summary', biz._id, products?.length], queryFn: () => shopApi(biz._id, '/products-summary'), enabled: !!products });
   const profile = shopProfile(settings?.shopKind);
   const manage = canManage(settings);
+  const owner = (settings?.access?.level ?? 0) >= 3; // only the owner may delete
+  const queryClient = useQueryClient();
+
+  async function remove(p) {
+    const ok = await confirmAction({
+      title: `Delete ${p.name}?`,
+      message: 'It goes from your stock and its stock history is deleted. Old bills keep it. This can’t be undone.',
+      confirmText: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await shopApi(biz._id, `/products/${p.id}`, { method: 'DELETE' });
+      toast(`${p.name} deleted.`);
+      queryClient.invalidateQueries({ queryKey: ['qv-products', biz._id] });
+    } catch (e) {
+      toast.error(e.message);
+    }
+  }
 
   const set = (k, v) => setParams((p) => { if (v && v !== 'all') p.set(k, v); else p.delete(k); return p; }, { replace: true });
 
@@ -38,7 +59,7 @@ export default function Stock() {
   const hasPhotos = (products ?? []).some((p) => p.imageUrl);
   const notStocked = (products ?? []).filter(neverStocked).length;
   const tabs = [
-    { key: 'all', label: `All ${profile.items}`, count: 0 },
+    { key: 'all', label: 'All', count: 0 },
     { key: 'low', label: 'Low', count: summary?.low },
     { key: 'out', label: 'Out of stock', count: summary?.out },
     notStocked > 0 && { key: 'nostock', label: 'No stock yet', count: notStocked },
@@ -46,19 +67,21 @@ export default function Stock() {
     (profile.services || summary?.service > 0) && { key: 'service', label: profile.kindLabels?.service ? `${profile.kindLabels.service}es` : 'Services', count: 0 },
   ].filter(Boolean);
 
+  // a restaurant's menu has its own list, by section
+  if (profile.menu) return <MenuStock biz={biz} settings={settings} profile={profile} products={products} error={error} isLoading={isLoading} manage={manage} owner={owner} onRemove={remove} />;
+
   return (
     <div className="qv-page">
-      <PageHead kicker={summary ? `${summary.all} ${summary.all === 1 ? profile.item : profile.items} · stock worth ${formatRupees(summary.stockValuePaise)}` : settings?.shopKindLabel} title="Stock">
+      <PageHead title="Stock">
         <Link to="/billing/stock/in" className="btn-secondary"><TruckIcon size={15} /> Stock in</Link>
         {profile.rates && manage && <Link to="/billing/stock/rates" className="btn-secondary"><TagIcon size={15} /> Today’s rates</Link>}
         {(settings?.batchesEnabled || (products ?? []).some((p) => p.tracksBatches)) && <Link to="/billing/stock/expiry" className="btn-secondary"><ClockIcon size={15} /> Expiry</Link>}
         <Link to="/billing/stock/labels" className="btn-secondary"><PrinterIcon size={15} /> Labels</Link>
-        <Link to="/billing/stock/new" className="btn qv-gold"><PlusIcon size={15} /> Add {profile.item}</Link>
+        <Link to="/billing/stock/new" className="btn"><PlusIcon size={15} /> Add {profile.item}</Link>
       </PageHead>
 
-      {state?.flash && <div className="qv-toast ok" role="status">{state.flash}</div>}
       <div className="qv-bills-tools">
-        <Tabs tabs={tabs} value={filter} onChange={(k) => set('filter', k)} />
+        <Chips tabs={tabs} value={filter} onChange={(k) => set('filter', k)} />
         <div className="qv-row">
           {summary?.categories?.length > 0 && (
             <select value={category} onChange={(e) => set('category', e.target.value)} aria-label="Category" className="qv-select">
@@ -88,46 +111,61 @@ export default function Stock() {
           {q || filter !== 'all' || category ? 'Try another search or filter.' : `Add ${profile.items} here or in the app. ${profile.tip}`}
         </Empty>
       ) : (
-        <div className="card qv-table-wrap">
-          <table className="qv-table">
-            <thead>
-              <tr>
-                <th>{cap(profile.item)}</th>
-                <th>Barcode</th>
-                <th className="n">Price</th>
-                {settings?.wholesaleEnabled && <th className="n">{settings.wholesaleLabel}</th>}
-                <th className="n">Cost</th>
-                <th className="n">In stock</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((p) => {
-                const st = stockState(p);
-                const detail = [p.brand, p.category, profile.lineDetail(p)].filter(Boolean).join(' · ');
-                return (
-                  <tr key={p.id} onClick={() => navigate(`/billing/stock/${p.id}`)}>
-                    <td className="qv-name-cell">
-                      <div className={hasPhotos ? 'qv-with-thumb' : undefined}>
-                        {hasPhotos && (p.imageUrl ? <img className="qv-thumb" src={p.imageUrl} alt="" loading="lazy" /> : <span className="qv-thumb" />)}
-                        <div>
-                          <Link to={`/billing/stock/${p.id}`} onClick={(e) => e.stopPropagation()}>{p.name}</Link>
-                          {(detail || p.packs?.length > 0) && <small>{[detail, p.packs?.length ? `${p.packs.length} pack ${p.packs.length === 1 ? 'size' : 'sizes'}` : ''].filter(Boolean).join(' · ')}</small>}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="mono qv-muted">{p.barcode}</td>
-                    <td className="n b">{formatRupees(p.pricePaise)}<small className="qv-muted"> {p.unit === 'pcs' ? '' : perUnit(p.unit)}</small></td>
-                    {settings?.wholesaleEnabled && <td className="n">{p.wholesalePricePaise != null ? formatRupees(p.wholesalePricePaise) : <span className="qv-muted">—</span>}</td>}
-                    <td className="n qv-muted">{p.costPaise != null ? formatRupees(p.costPaise) : '—'}</td>
-                    <td className="n b">{isService(p) ? <span className="qv-muted">—</span> : qtyLabel(p.stockQty, p.unit)}</td>
-                    <td>{st ? <span className={`badge ${st.tone}`}>{st.text}</span> : p.tracksBatches ? <span className="qv-muted">{(n => `${n} ${n === 1 ? 'batch' : 'batches'}`)(p.batches?.filter((b) => b.qty > 0).length || 0)}</span> : <span className="qv-muted">OK</span>}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <div className="qv-sheet">
+            <table className="qv-list qv-list-stock">
+              <thead>
+                <tr>
+                  <th>{cap(profile.item)}</th>
+                  <th>Barcode</th>
+                  <th className="n">Price</th>
+                  {settings?.wholesaleEnabled && <th className="n">{settings.wholesaleLabel}</th>}
+                  <th className="n">Cost</th>
+                  <th className="n">In stock</th>
+                  {manage && <th className="a-do"><span className="qv-sr">Edit or delete</span></th>}
+                </tr>
+              </thead>
+              <tbody>
+                  {rows.map((p) => {
+                    const st = isService(p) ? null : stockState(p);
+                    const packs = p.packs?.length ? p.packs.map((k) => `${k.name} ${formatRupees(k.pricePaise)}`).join(', ') : '';
+                    const detail = [p.brand, p.category, profile.lineDetail(p), packs].filter(Boolean).join(', ');
+                    const batches = p.tracksBatches ? p.batches?.filter((b) => b.qty > 0).length || 0 : 0;
+                    return (
+                      <tr key={p.id} onClick={() => navigate(`/billing/stock/${p.id}`)}>
+                        <td className="a-main">
+                          <div className={hasPhotos ? 'qv-with-thumb' : undefined}>
+                            {hasPhotos && (p.imageUrl ? <img className="qv-thumb" src={p.imageUrl} alt="" loading="lazy" /> : <span className="qv-thumb" />)}
+                            <div>
+                              <Link to={`/billing/stock/${p.id}`} onClick={(e) => e.stopPropagation()}>{p.name}</Link>
+                              {detail && <small>{detail}</small>}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="a-code">{p.barcode}</td>
+                        <td className="n a-amt">{formatRupees(p.pricePaise)}{p.unit !== 'pcs' && <small> {perUnit(p.unit)}</small>}{p.kgPricePaise != null && <div>{formatRupees(p.kgPricePaise)}<small> per kg</small></div>}</td>
+                        {settings?.wholesaleEnabled && <td className="n a-trade">{p.wholesalePricePaise != null ? formatRupees(p.wholesalePricePaise) : ''}</td>}
+                        <td className="n a-cost">{p.costPaise != null ? formatRupees(p.costPaise) : <span className="qv-faint">Not set</span>}{p.kgPricePaise != null && <div>{p.kgCostPaise != null ? formatRupees(p.kgCostPaise) : <span className="qv-faint">Not set</span>}</div>}</td>
+                        <td className="n a-stock">
+                          {isService(p) ? '' : st ? <span className={`t-${st.tone}`}>{st.tone === 'amber' ? `${qtyLabel(p.stockQty, p.unit)}, low` : st.text}</span> : <>{qtyLabel(p.stockQty, p.unit)}<span className="qv-phone-only"> in stock</span></>}
+                          {batches > 0 && <small>{batches} {batches === 1 ? 'batch' : 'batches'}</small>}
+                        </td>
+                        {manage && (
+                          <td className="a-do" onClick={(e) => e.stopPropagation()}>
+                            <div>
+                              <Link to={`/billing/stock/${p.id}/edit`} className="qv-do" aria-label={`Edit ${p.name}`} title="Edit"><EditIcon size={16} /></Link>
+                              {owner && <button type="button" className="qv-do del" aria-label={`Delete ${p.name}`} title="Delete" onClick={() => remove(p)}><TrashIcon size={16} /></button>}
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+          {summary && filter === 'all' && !category && !q && <p className="qv-foot">{summary.all} {summary.all === 1 ? profile.item : profile.items}. Counted stock is worth {formatRupees(summary.stockValuePaise)}.</p>}
+        </>
       )}
     </div>
   );

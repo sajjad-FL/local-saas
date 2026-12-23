@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { api, rupees } from './api.js';
+import { toast } from './toast.jsx';
 import { Field, XIcon, CheckIcon, DoorIcon, BedIcon } from './ui.jsx';
 
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
@@ -47,6 +48,7 @@ export default function MoveRoom({ member, currentRent, rooms, groups, onClose, 
     setError('');
     try {
       await api(`/members/${member._id}/move`, { method: 'POST', body: { roomId, on, rent: rentChanged ? rentNumber : null } });
+      toast(`${member.name} moved.`);
       onMoved();
     } catch (err) {
       setError(err.message);

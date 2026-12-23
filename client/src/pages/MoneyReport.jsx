@@ -94,6 +94,7 @@ export default function MoneyReport({ biz, header, adding: addingProp, setAdding
   });
 
   const remove = useMutation({
+    meta: { done: 'Expense deleted.', fail: true },
     mutationFn: (id) => api(`/businesses/${biz._id}/expenses/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['report', biz._id] });
@@ -359,6 +360,7 @@ export function AddExpense({ biz, onClose, onSaved }) {
         date: new Date(`${form.date}T12:00`).toISOString(),
       },
     }),
+    meta: { done: 'Expense saved.' },
     onSuccess: onSaved,
   });
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
+import { toast } from '../../toast.jsx';
 import { Loader, WhatsAppIcon, CheckIcon, SendIcon } from '../../ui.jsx';
 import { shopApi, formatWhen, shopProfile } from '../../billing/lib.js';
 import { useShopSettings, PageHead, Empty, Seg, Field, canManage } from '../../billing/parts.jsx';
@@ -31,6 +32,7 @@ export default function Offers() {
     try {
       const res = await shopApi(biz._id, '/promotions', { method: 'POST', body: { message: message.trim(), audience } });
       queryClient.invalidateQueries({ queryKey: ['qv-offers', biz._id] });
+      toast('Offer saved. Send it to each customer from this list.');
       navigate(`/billing/offers/${res.promotion.id}`);
     } catch (x) {
       setErr(x.message);

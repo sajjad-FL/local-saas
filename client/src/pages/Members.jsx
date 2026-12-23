@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import { api, rupees, waLink, remindMsg, download, can, ADD } from '../api.js';
 import { useBiz } from '../contexts.js';
-import { words } from '../wording.js';
+import { words, usesAttendance } from '../wording.js';
 import BulkRemind, { owingMessage, renewalMessage } from '../BulkRemind.jsx';
 import FilterSheet, { FilterButton } from '../FilterSheet.jsx';
 import MembersPhone from './MembersPhone.jsx';
@@ -94,7 +94,7 @@ export default function Members() {
   });
 
   const now = new Date();
-  const attendanceOn = biz.attendanceEnabled !== false;
+  const attendanceOn = usesAttendance(biz);
   const DAY = 1000 * 60 * 60 * 24;
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const daysUntil = (d) => Math.ceil((new Date(d) - now) / DAY);
@@ -782,6 +782,7 @@ export function MemberProfileSheet({ biz, memberId, plans, rooms = [], groups = 
   });
 
   const deleteMember = useMutation({
+    meta: { done: 'Deleted.', fail: true },
     mutationFn: () => {
       setIsDeleting(true);
       return api(`/members/${memberId}`, { method: 'DELETE' });
@@ -1239,6 +1240,7 @@ export function CollectPaymentModal({ member, balance, plan, fee, onClose, onSuc
         method: 'POST',
         body: { amount: Number(amount), mode, date: new Date().toISOString(), note: notes },
       }),
+    meta: { done: `₹${Number(amount || 0).toLocaleString('en-IN')} received from ${member.name}.`, fail: true },
     onSuccess,
   });
 
@@ -1412,6 +1414,7 @@ function EditMemberModal({ member, plans, currentPlanId, onClose, onSuccess }) {
         method: 'PATCH',
         body: form,
       }),
+    meta: { done: 'Changes saved.', fail: true },
     onSuccess,
   });
 
@@ -1511,6 +1514,7 @@ export function AddMemberModal({ biz, plans, groups: givenGroups, rooms, roomId,
   const [made, setMade] = useState(null); // a batch created right here, before the first student
   const groups = made ? [...givenGroups.filter((g) => g._id !== made._id), made] : givenGroups;
   const add = useMutation({
+    meta: { done: (m) => `${m.name} added.` },
     mutationFn: async (form) => {
       const member = await api(`/businesses/${biz._id}/members`, { method: 'POST', body: form });
       if (form.planId) {
@@ -1569,6 +1573,7 @@ function ChangeGroup({ member, groups, required }) {
   const qc = useQueryClient();
   const current = String(member.groupId?._id || member.groupId || '');
   const save = useMutation({
+    meta: { done: 'Changes saved.', fail: true },
     mutationFn: (groupId) => api(`/members/${member._id}`, { method: 'PATCH', body: { groupId: groupId || null } }),
     onSuccess: () => qc.invalidateQueries(),
   });
@@ -1585,6 +1590,7 @@ function ChangeGroup({ member, groups, required }) {
 function FirstBatch({ biz, onMade, onClose }) {
   const [name, setName] = useState('');
   const make = useMutation({
+    meta: { done: (g, n) => `${g?.name || n} added.` },
     mutationFn: (n) => api(`/businesses/${biz._id}/groups`, { method: 'POST', body: { name: n } }),
     onSuccess: onMade,
   });

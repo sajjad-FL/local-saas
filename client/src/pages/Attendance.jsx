@@ -101,6 +101,7 @@ function AttendanceOn({ biz }) {
     placeholderData: (prev) => prev,
   });
   const allPresent = useMutation({
+    meta: { done: (_, status) => (status === 'absent' ? 'Everyone else marked absent.' : 'Everyone marked present.') },
     mutationFn: (status = 'present') => api(`/businesses/${biz._id}/attendance/all-present`, { method: 'POST', body: { day: data.day, groupId: groupId || undefined, status } }),
     onSuccess: () => ['attendance', 'dashboard'].forEach((k) => qc.invalidateQueries({ queryKey: [k, biz._id] })),
   });
@@ -624,6 +625,7 @@ function CheckinQR({ biz, onShow }) {
   const svg = useCheckinQr(biz);
   const [confirmReset, setConfirmReset] = useState(false);
   const reset = useMutation({
+    meta: { done: 'New check-in code made. The old one no longer works.', fail: true },
     mutationFn: () => api(`/businesses/${biz._id}/checkin-link`, { method: 'POST', body: { rotate: true } }),
     onSuccess: (d) => qc.setQueryData(['checkin-link', biz._id], d),
   });

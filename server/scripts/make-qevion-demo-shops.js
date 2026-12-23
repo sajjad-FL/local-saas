@@ -185,8 +185,10 @@ try {
       seeded += `, ${s.items.length} sample items`;
     }
     if (!(await InventoryCustomer.exists({ businessId: business._id }))) {
-      await InventoryCustomer.insertMany(CUSTOMERS.map((c) => ({ ...c, businessId: business._id, optInAt: c.promoOptIn ? new Date() : undefined })));
-      seeded += `, ${CUSTOMERS.length} sample customers`;
+      // Restaurants are paid on the spot: no customer who owes.
+      const people = s.kind === 'restaurant' ? CUSTOMERS.filter((c) => !c.balancePaise) : CUSTOMERS;
+      await InventoryCustomer.insertMany(people.map((c) => ({ ...c, businessId: business._id, optInAt: c.promoOptIn ? new Date() : undefined })));
+      seeded += `, ${people.length} sample ${people.length === 1 ? 'customer' : 'customers'}`;
     }
     console.log(`${SHOP_KINDS[s.kind].label.padEnd(26)} ${s.phone} → "${s.shop}"${seeded}`);
   }

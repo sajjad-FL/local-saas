@@ -46,6 +46,7 @@ export default function AttendanceImport({ biz, onClose }) {
   const days = willImport.reduce((s, e) => s + e.days, 0);
 
   const run = useMutation({
+    meta: { done: 'Attendance imported.' },
     mutationFn: () => api(`/businesses/${biz._id}/attendance/import`, { method: 'POST', body: { rows, columns, links: newLinks } }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['attendance', biz._id] });

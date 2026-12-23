@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'framer-motion';
 import { api, rupees } from '../api.js';
+import { toast } from '../toast.jsx';
 import { useBiz } from '../contexts.js';
 import { confirmAction } from '../confirm.jsx';
 import { Field, PlusIcon, XIcon, BuildingIcon, UsersIcon, RupeeIcon, CheckCircleIcon, EditIcon, TrashIcon } from '../ui.jsx';
@@ -39,9 +40,11 @@ export default function Outlets({ embedded = false, addKey = 0 }) {
     onSuccess: (_, o) => {
       if (o._id === biz._id) {
         const next = outlets.find((x) => x._id !== o._id);
+        toast.next(`${o.name} deleted.`);
         openOutlet(next?._id || '', '/outlets');
         return;
       }
+      toast(`${o.name} deleted.`);
       qc.invalidateQueries({ queryKey: ['outlets'] });
       qc.invalidateQueries({ queryKey: ['businesses'] });
     },
@@ -225,7 +228,7 @@ function AddOutletModal({ current, canCopy, onClose }) {
   }, [onClose]);
   const save = useMutation({
     mutationFn: () => api('/businesses', { method: 'POST', body: { name: form.name.trim(), type: form.type, copyFrom: form.copy ? current._id : undefined } }),
-    onSuccess: (b) => openOutlet(b._id),
+    onSuccess: (b) => { toast.next(`${b.name || form.name.trim()} added.`); openOutlet(b._id); },
   });
   return (
     <Dialog title="Add an outlet" id="ol-add-title" onClose={onClose}>
@@ -261,6 +264,7 @@ function RenameModal({ outlet, onClose }) {
   const qc = useQueryClient();
   const [name, setName] = useState(outlet.name);
   const save = useMutation({
+    meta: { done: 'Name changed.' },
     mutationFn: () => api(`/businesses/${outlet._id}`, { method: 'PATCH', body: { name: name.trim() } }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['outlets'] });

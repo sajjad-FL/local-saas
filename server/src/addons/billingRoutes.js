@@ -135,6 +135,10 @@ const billListItem = (b) => ({
   customerName: b.customerName ?? null,
   customerPhone: b.customerPhone ?? null,
   itemCount: b.items.length,
+  itemNames: b.items.slice(0, 3).map((i) => i.name), // "Rasgulla, Lassi +2" in the bill list
+  // the website's list shows quantities too: "Butter Naan × 3"
+  lines: b.items.slice(0, 4).map((i) => ({ name: i.name, qty: i.qty, unit: i.unit || 'pcs', packName: i.packName ?? null, packSize: i.packSize ?? null, baseUnit: i.baseUnit ?? null })),
+  discountPaise: b.discountPaise || 0,
   totalPaise: b.totalPaise,
   paymentMode: b.paymentMode,
   duePaise: billDue(b),
@@ -213,10 +217,12 @@ function serializeSettings(req, s) {
     upiId: s.upiId ?? null,
     billFooter: s.billFooter ?? null,
     billNoStyle: s.billNoStyle === 'short' ? 'short' : 'fy',
-    creditEnabled: !!s.creditEnabled,
+    // Restaurants are paid on the spot: never credit, whatever was saved before.
+    creditEnabled: !!s.creditEnabled && shopKindOf(req.business) !== 'restaurant',
     wholesaleEnabled: !!s.wholesaleEnabled,
     wholesaleLabel: s.wholesaleLabel || 'Wholesale',
     batchesEnabled: !!s.batchesEnabled,
+    sectionOrder: s.sectionOrder ?? [],
     licenceNo: s.licenceNo ?? null, // drug licence, printed on bills
     gstin: s.gstin ?? null, // set: bills are tax invoices with a GST breakup
     paper: s.paper || '80',
@@ -259,6 +265,7 @@ billingRoutes.patch('/settings', wrap(async (req, res) => {
   }
   if (b.creditEnabled !== undefined) {
     if (typeof b.creditEnabled !== 'boolean') throw bad(400, 'creditEnabled must be true or false');
+    if (b.creditEnabled && shopKindOf(req.business) === 'restaurant') throw bad(400, 'Restaurants are paid on the spot: credit (pay later) is not available');
     set.creditEnabled = b.creditEnabled;
   }
   if (b.paper !== undefined) {
@@ -279,6 +286,11 @@ billingRoutes.patch('/settings', wrap(async (req, res) => {
   if (b.batchesEnabled !== undefined) {
     if (typeof b.batchesEnabled !== 'boolean') throw bad(400, 'batchesEnabled must be true or false');
     set.batchesEnabled = b.batchesEnabled;
+  }
+  if (b.sectionOrder !== undefined) {
+    const list = b.sectionOrder;
+    if (!Array.isArray(list) || list.length > 500 || list.some((x) => typeof x !== 'string' || !x || x.length > 200)) throw bad(400, 'sectionOrder must be a list of section names');
+    set.sectionOrder = [...new Set(list)];
   }
   if (b.shopName !== undefined) {
     if (!req.access?.owner) throw bad(403, 'Only the owner can rename the shop');
@@ -481,15 +493,18 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
     // A pack (2 trays of eggs) is counted in whole packs; each takes its size from stock.
     const pack = product && l?.pack ? product.packs?.find((k) => k.name === l.pack) : null;
     if (product && l?.pack && !pack) throw bad(400, `${product.name} has no pack called ${l.pack}`);
-    const unit = pack ? 'pcs' : product?.unit || (['kg', 'g', 'l', 'ml', 'm'].includes(l?.unit) ? l.unit : 'pcs');
+    // A dish sold by the piece and by the kg: the line says which. A price sent with it keeps an offline sale good after the kg price is taken off.
+    const byKg = !pack && product?.kind === 'service' && (product.unit || 'pcs') === 'pcs' && l.unit === 'kg' && (product.kgPricePaise != null || typeof l.priceRupees === 'number');
+    const unit = pack ? 'pcs' : byKg ? 'kg' : product?.unit || (['kg', 'g', 'l', 'ml', 'm'].includes(l?.unit) ? l.unit : 'pcs');
     const qty = l?.qty;
     if (typeof qty !== 'number' || !Number.isFinite(qty) || qty <= 0 || qty > 100_000) throw bad(400, `Item ${i + 1}: enter a quantity above 0`);
     if (unit === 'pcs' && !Number.isInteger(qty)) throw bad(400, `Item ${i + 1}: quantity must be a whole number`);
     if (product) {
-      const listPrice = pack ? pack.pricePaise : product.pricePaise;
+      const listPrice = pack ? pack.pricePaise : byKg ? product.kgPricePaise : product.pricePaise;
       const pricePaise = l.priceRupees == null ? listPrice : paise(l.priceRupees, `price for ${product.name}`);
       const service = product.kind === 'service';
-      const costPaise = product.costPaise == null ? undefined : Math.round(product.costPaise * (pack ? pack.size : 1));
+      const unitCost = byKg ? product.kgCostPaise : product.costPaise;
+      const costPaise = unitCost == null ? undefined : Math.round(unitCost * (pack ? pack.size : 1));
       return {
         productId: product._id, name: product.name, barcode: product.barcode, unit, qty: roundQty(qty), pricePaise, costPaise,
         ...(pack ? { packName: pack.name, packSize: pack.size, baseUnit: product.unit || 'pcs' } : {}),
@@ -497,7 +512,7 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
         ...(lineDetail(kind, product) ? { detail: lineDetail(kind, product) } : {}),
         ...(product.gstRate != null ? { gstRate: product.gstRate } : {}),
         ...(product.hsn ? { hsn: product.hsn } : {}),
-        ...(product.mrpPaise ? { mrpPaise: Math.round(product.mrpPaise * (pack ? pack.size : 1)) } : {}),
+        ...(product.mrpPaise && !byKg ? { mrpPaise: Math.round(product.mrpPaise * (pack ? pack.size : 1)) } : {}),
       };
     }
     const name = typeof l.name === 'string' ? l.name.trim() : '';
@@ -521,6 +536,7 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
   let paidMode;
   if (paymentMode === 'credit') {
     const settings = await shopSettings(req);
+    if (shopKindOf(req.business) === 'restaurant') throw bad(400, 'Restaurants are paid on the spot: credit (pay later) is not available');
     if (!settings.creditEnabled) throw bad(400, 'Credit (pay later) is off for this shop. Turn it on in Shop settings.');
     if (!b.customer?.phone) throw bad(400, 'A credit bill needs the customer\'s WhatsApp number');
     paidPaise = b.paidRupees == null ? 0 : paise(b.paidRupees, 'amount paid');
@@ -650,7 +666,32 @@ function decodeCursor(cursor) {
   return { at, id: oid(id) };
 }
 
-// filter: today | unpaid | returns | cancelled; q: bill number, name or phone; from/to dates.
+/** What a stretch of days came to: bills, money (less returns) by payment and bills by order type. Cancelled ones are only counted. */
+async function rangeSummary(req, soldAt) {
+  const [r] = await InventoryBill.aggregate([
+    { $match: { businessId: bizId(req), soldAt } },
+    {
+      $facet: {
+        modes: [
+          { $match: { cancelledAt: null } },
+          { $group: { _id: '$paymentMode', count: { $sum: 1 }, totalPaise: { $sum: { $subtract: ['$totalPaise', { $ifNull: ['$returnedPaise', 0] }] } } } },
+        ],
+        types: [{ $match: { cancelledAt: null, orderType: { $in: ORDER_TYPES } } }, { $group: { _id: '$orderType', count: { $sum: 1 } } }],
+        cancelled: [{ $match: { cancelledAt: { $ne: null } } }, { $count: 'n' }],
+      },
+    },
+  ]);
+  return {
+    count: r.modes.reduce((n, m) => n + m.count, 0),
+    totalPaise: r.modes.reduce((n, m) => n + m.totalPaise, 0),
+    byMode: Object.fromEntries(r.modes.map((m) => [m._id || 'other', m.totalPaise])),
+    byOrderType: Object.fromEntries(r.types.map((t) => [t._id, t.count])),
+    cancelledCount: r.cancelled[0]?.n ?? 0,
+  };
+}
+
+// filter: today | unpaid | returns | cancelled; mode: cash | upi | ...; orderType: dinein | takeaway | delivery;
+// q: bill number, item, customer name or phone; from/to dates (with both, the first page also sums them up).
 billingRoutes.get('/bills', wrap(async (req, res) => {
   const limit = req.query.limit === undefined ? 30 : Number(req.query.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return res.status(400).json({ error: 'Invalid list query' });
@@ -663,13 +704,16 @@ billingRoutes.get('/bills', wrap(async (req, res) => {
   if (f === 'unpaid') and.push({ paymentMode: 'credit', cancelledAt: null });
   if (f === 'returns') and.push({ returnedPaise: { $gt: 0 } });
   if (f === 'cancelled') and.push({ cancelledAt: { $ne: null } });
+  if (PAYMENT_MODES.includes(req.query.mode)) and.push({ paymentMode: req.query.mode });
+  if (ORDER_TYPES.includes(req.query.orderType)) and.push({ orderType: req.query.orderType });
   const from = req.query.from ? new Date(String(req.query.from)) : null;
   const to = req.query.to ? new Date(String(req.query.to)) : null;
   if (from && !Number.isNaN(from.getTime())) and.push({ soldAt: { $gte: from } });
   if (to && !Number.isNaN(to.getTime())) and.push({ soldAt: { $lt: to } });
+  const wholeRange = from && to && !Number.isNaN(from.getTime()) && !Number.isNaN(to.getTime());
   const q = String(req.query.q ?? '').trim().slice(0, 40);
   if (q) {
-    const or = [{ customerName: new RegExp(escapeRegex(q), 'i') }, { billNo: new RegExp(`${escapeRegex(q)}$`) }];
+    const or = [{ customerName: new RegExp(escapeRegex(q), 'i') }, { 'items.name': new RegExp(escapeRegex(q), 'i') }, { billNo: new RegExp(`${escapeRegex(q)}$`) }];
     const digits = q.replace(/\D/g, '');
     if (digits.length >= 4) or.push({ customerPhone: { $regex: digits } });
     and.push({ $or: or });
@@ -684,7 +728,9 @@ billingRoutes.get('/bills', wrap(async (req, res) => {
   // Today's sales on the first page, for the header of the bill list.
   let today;
   let unpaidCount;
+  let summary;
   if (!cursor) {
+    if (wholeRange) summary = await rangeSummary(req, { $gte: from, $lt: to });
     // Split by how it was paid (cash / UPI / card / credit), for "Cash ₹500 · UPI ₹500".
     const byMode = await InventoryBill.aggregate([
       { $match: { businessId: bizId(req), cancelledAt: null, soldAt: { $gte: startOfDay(new Date(), tz(req)) } } },
@@ -719,7 +765,7 @@ billingRoutes.get('/bills', wrap(async (req, res) => {
     ]);
     unpaidCount = due?.n ?? 0;
   }
-  res.json({ items: page.map(billListItem), nextCursor: hasMore ? encodeCursor(page[page.length - 1]) : null, today, unpaidCount });
+  res.json({ items: page.map(billListItem), nextCursor: hasMore ? encodeCursor(page[page.length - 1]) : null, today, unpaidCount, summary });
 }));
 
 const findBill = (req) => (validId(req.params.id) ? InventoryBill.findOne({ _id: req.params.id, businessId: bizId(req) }) : null);
@@ -1005,7 +1051,7 @@ billingRoutes.get('/dashboard', wrap(async (req, res) => {
   res.json({
     today,
     yesterdaySalesPaise: yesterday.salesPaise,
-    toCollect: settings.creditEnabled || owed[0] ? { paise: owed[0]?.paise ?? 0, count: owed[0]?.count ?? 0 } : null,
+    toCollect: shopKindOf(req.business) !== 'restaurant' && (settings.creditEnabled || owed[0]) ? { paise: owed[0]?.paise ?? 0, count: owed[0]?.count ?? 0 } : null,
     // What the shop owes its suppliers
     toPay: toPay[0] ? { paise: toPay[0].paise, count: toPay[0].count } : null,
     // Medicines: batches past expiry, and expiring in the next 60 days
@@ -1020,12 +1066,14 @@ billingRoutes.get('/dashboard', wrap(async (req, res) => {
 // Day key in the shop's zone, e.g. 2026-12-15.
 const dayKey = (d, zone) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 
+const MAX_REPORT_DAYS = 3660; // ten years
+
 function parseRange(req) {
   const zone = tz(req);
   const to = req.query.to ? new Date(String(req.query.to)) : new Date(Date.now() + DAY);
   const from = req.query.from ? new Date(String(req.query.from)) : startOfDay(new Date(), zone);
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from >= to) throw bad(400, 'Pick a valid date range');
-  if (to - from > 400 * DAY) throw bad(400, 'Pick at most about a year');
+  if (to - from > MAX_REPORT_DAYS * DAY) throw bad(400, 'Pick at most 10 years');
   return { from, to, zone };
 }
 
@@ -1053,7 +1101,8 @@ billingRoutes.get('/reports', wrap(async (req, res) => {
         paise: { $multiply: [{ $cond: [{ $gt: ['$items.qty', 0] }, { $divide: ['$items.totalPaise', '$items.qty'] }, 0] }, { $subtract: ['$items.qty', { $ifNull: ['$items.returnedQty', 0] }] }, '$ratio'] },
         cost: { $cond: [{ $ne: [{ $ifNull: ['$items.costPaise', null] }, null] }, { $multiply: ['$items.costPaise', { $subtract: ['$items.qty', { $ifNull: ['$items.returnedQty', 0] }] }] }, null] },
       } },
-      { $group: { _id: '$key', name: { $last: '$name' }, unit: { $last: '$unit' }, qty: { $sum: '$qty' }, paise: { $sum: '$paise' }, cost: { $sum: '$cost' }, costKnown: { $min: { $cond: [{ $eq: ['$cost', null] }, 0, 1] } } } },
+      // a dish sold by the piece and by the kg is two rows: 5 pieces and 2 kg can't be added up
+      { $group: { _id: { key: '$key', unit: { $ifNull: ['$unit', 'pcs'] } }, name: { $last: '$name' }, unit: { $last: '$unit' }, qty: { $sum: '$qty' }, paise: { $sum: '$paise' }, cost: { $sum: '$cost' }, costKnown: { $min: { $cond: [{ $eq: ['$cost', null] }, 0, 1] } } } },
       { $sort: { paise: -1 } },
       { $limit: 10 },
     ]),
@@ -1071,8 +1120,9 @@ billingRoutes.get('/reports', wrap(async (req, res) => {
   // Fill missing days so the chart has a bar for each day.
   const byDay = [];
   const seen = new Map(days.map((d) => [d._id, d]));
-  for (let t = from.getTime(); t < to.getTime() && byDay.length < 400; t += DAY) {
-    const key = dayKey(new Date(t), zone);
+  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }); // made once: ten years is 3,660 days
+  for (let t = from.getTime(); t < to.getTime(); t += DAY) {
+    const key = fmt.format(t);
     if (byDay.length && byDay[byDay.length - 1].day === key) continue;
     byDay.push({ day: key, paise: Math.round(seen.get(key)?.paise ?? 0), count: seen.get(key)?.count ?? 0 });
   }
@@ -1086,7 +1136,7 @@ billingRoutes.get('/reports', wrap(async (req, res) => {
     collectedPaise: collected[0]?.paise ?? 0,
     byDay,
     topProducts: top.map((p) => ({
-      key: p._id, name: p.name, unit: p.unit || 'pcs', qty: roundQty(p.qty), salesPaise: Math.round(p.paise),
+      key: p._id.key, name: p.name, unit: p.unit || 'pcs', qty: roundQty(p.qty), salesPaise: Math.round(p.paise),
       profitPaise: p.costKnown ? Math.round(p.paise - p.cost) : null,
     })),
   });
@@ -1102,9 +1152,11 @@ const amt = (p) => (p / 100).toFixed(2);
 const csvPhone = (d) => (!d ? '' : d.length === 12 && d.startsWith('91') ? `${d.slice(2, 7)} ${d.slice(7)}` : d);
 
 // Bills for the accountant (opens in Excel): one row per bill, or one row per item with ?items=1.
+const MAX_CSV_BILLS = 50_000;
 billingRoutes.get('/reports/bills.csv', wrap(async (req, res) => {
   const { from, to, zone } = parseRange(req);
-  const bills = await InventoryBill.find({ businessId: bizId(req), soldAt: { $gte: from, $lt: to } }).sort({ soldAt: 1 }).limit(50_000);
+  const bills = await InventoryBill.find({ businessId: bizId(req), soldAt: { $gte: from, $lt: to } }).sort({ soldAt: 1 }).limit(MAX_CSV_BILLS + 1);
+  if (bills.length > MAX_CSV_BILLS) throw bad(400, 'That is more than 50,000 bills. Pick a shorter period for the Excel file.');
   const date = (d) => new Date(d).toLocaleString('en-IN', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' });
   let rows;
   if (req.query.items === '1') {

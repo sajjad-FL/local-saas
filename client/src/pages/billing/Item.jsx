@@ -2,13 +2,42 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
+import { toast } from '../../toast.jsx';
 import { confirmAction } from '../../confirm.jsx';
-import { Loader, EditIcon, PrinterIcon, TrashIcon, PlusIcon } from '../../ui.jsx';
+import { Loader, EditIcon, PrinterIcon, TrashIcon, PlusIcon, ChevronIcon, TagIcon, BoxIcon, BarChartIcon, ScanBarcodeIcon } from '../../ui.jsx';
 import {
   shopApi, qs, formatRupees, qtyLabel, perUnit, packLabel, isService, isExpiredIso, expiryLabel, shopProfile, barcodeSvg, formatWhen, parseRupeesInput, stockState,
 } from '../../billing/lib.js';
-import { useShopSettings, PageHead, Modal, Seg, Field, Stat, canManage } from '../../billing/parts.jsx';
+import { useShopSettings, Modal, Seg, Field, canManage } from '../../billing/parts.jsx';
 import '../../billing/billing.css';
+import '../../billing/item.css';
+
+const line = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
+const DishIcon = ({ size = 18 }) => <svg {...line} width={size} height={size}><path d="M4 16a8 8 0 0 1 16 0z" /><path d="M2.5 19.5h19M12 8V5.5M10.5 5.5h3" /></svg>;
+const CoinsIcon = ({ size = 18 }) => <svg {...line} width={size} height={size}><ellipse cx="9" cy="6" rx="6" ry="2.5" /><path d="M3 6v9c0 1.400 2.700 2.500 6 2.500M15 6v3M3 10.500C3 11.900 5.700 13 9 13" /><ellipse cx="16" cy="12.500" rx="5" ry="2.300" /><path d="M11 12.500v5.200c0 1.300 2.200 2.300 5 2.300s5-1 5-2.300v-5.200M11 15.200c0 1.300 2.200 2.300 5 2.300s5-1 5-2.300" /></svg>;
+const HistoryIcon = ({ size = 18 }) => <svg {...line} width={size} height={size}><path d="M3 12a9 9 0 1 0 9-9 9.750 9.750 0 0 0-6.740 2.740L3 8" /><path d="M3 3v5h5M12 7v5l4 2" /></svg>;
+const InfoIcon = ({ size = 18 }) => <svg {...line} width={size} height={size}><circle cx="12" cy="12" r="10" /><path d="M12 16v-4M12 8h.01" /></svg>;
+
+/** Drawn for bottled drinks that have no photo. */
+const Bottle = () => (
+  <svg viewBox="0 0 40 96" width="34" height="80" aria-hidden="true">
+    <defs>
+      <linearGradient id="itm-water" x1="0" x2="1"><stop offset="0" stopColor="#7DBDEB" /><stop offset=".28" stopColor="#E3F4FE" /><stop offset=".65" stopColor="#A9D6F4" /><stop offset="1" stopColor="#5FA6DC" /></linearGradient>
+      <linearGradient id="itm-cap" x1="0" x2="1"><stop offset="0" stopColor="#1558A8" /><stop offset=".4" stopColor="#4C97E6" /><stop offset="1" stopColor="#124B91" /></linearGradient>
+    </defs>
+    <path d="M14 12h12v6c0 6 9 9 9 19v50c0 4-3 6-6 6H11c-3 0-6-2-6-6V37c0-10 9-13 9-19z" fill="url(#itm-water)" stroke="#5A9FD4" strokeWidth=".8" />
+    <rect x="13" y="2" width="14" height="10" rx="2" fill="url(#itm-cap)" />
+    <path d="M5 45h30v19H5z" fill="url(#itm-cap)" />
+    <path d="M9 57c4-6 7-6 11-2s7 3 11-3" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" />
+    <path d="M6 71h28M6 78h28M6 85h28M8 38h24" stroke="#fff" strokeOpacity=".75" strokeWidth="1.400" />
+    <path d="M11 32v10M11 67v20" stroke="#fff" strokeOpacity=".9" strokeWidth="2" strokeLinecap="round" />
+  </svg>
+);
+
+const Figure = ({ icon: Icon, label, value, tone, children }) => (
+  <div className="itm-stat"><span className="itm-ico"><Icon size={25} /></span><div><small>{label}</small><b className={tone ? `t-${tone}` : ''}>{value}</b>{children}</div></div>
+);
+const Head = ({ icon: Icon, children }) => <h2 className="itm-h"><span><Icon size={20} /></span>{children}</h2>;
 
 const REASON = {
   opening: 'Opening stock', sale: 'Sold', return: 'Returned by customer', cancel: 'Bill cancelled', stock_in: 'Stock in',
@@ -30,7 +59,6 @@ export default function Item() {
     getNextPageParam: (last) => last.nextBefore ?? undefined,
   });
   const [adjust, setAdjust] = useState(null); // { batch? }
-  const [msg, setMsg] = useState(null);
 
   if (error) return <div className="qv-empty card"><h2>Could not open this item</h2><p>{error.message}</p><Link className="btn" to="/billing/stock">Stock</Link></div>;
   if (!product || !settings) return <Loader label="Opening" />;
@@ -40,6 +68,8 @@ export default function Item() {
   const owner = (settings.access?.level ?? 0) >= 3;
   const st = stockState(product);
   const service = isService(product);
+  const KindIcon = service ? (profile.menu ? DishIcon : TagIcon) : BoxIcon;
+  const bottle = !service && /\b(water|bottle|mineral)\b/i.test(product.name);
   const moves = history.data?.pages.flatMap((p) => p.items) ?? [];
 
   const changed = (p) => {
@@ -59,9 +89,10 @@ export default function Item() {
     try {
       await shopApi(biz._id, `/products/${product.id}`, { method: 'DELETE' });
       queryClient.invalidateQueries({ queryKey: ['qv-products', biz._id] });
+      toast(`${product.name} deleted.`);
       navigate('/billing/stock', { replace: true });
     } catch (e) {
-      setMsg(e.message);
+      toast.error(e.message);
     }
   }
 
@@ -75,27 +106,51 @@ export default function Item() {
   ].filter(Boolean);
 
   return (
-    <div className="qv-page">
-      <PageHead crumbs={[{ label: 'Stock', to: '/billing/stock' }, { label: product.name }]} title={product.name} kicker={service ? (profile.kindLabels?.service ?? 'Service') : st?.text}>
-        <Link to={`/billing/stock/labels?id=${product.id}`} className="btn-secondary"><PrinterIcon size={15} /> Labels</Link>
-        {manage && <Link to={`/billing/stock/${product.id}/edit`} className="btn-secondary"><EditIcon size={15} /> Edit</Link>}
-        {!service && <button type="button" className="btn qv-gold" onClick={() => setAdjust({})}><PlusIcon size={15} /> Change stock</button>}
-      </PageHead>
-      {msg && <div className="qv-toast ok" role="status">{msg}</div>}
+    <div className="qv-page itm">
+      <nav className="qv-crumbs" aria-label="Breadcrumb">
+        <span className="qv-crumb"><Link to="/billing/stock">Stock</Link></span>
+        <span className="qv-crumb"><ChevronIcon size={15} /><span>{product.name}</span></span>
+      </nav>
+      <div className="itm-head">
+        <span className="itm-photo">{product.imageUrl ? <img src={product.imageUrl} alt={product.name} /> : bottle ? <Bottle /> : <KindIcon size={46} />}</span>
+        <div className="itm-name">
+          <h1>{product.name}</h1>
+          <span className="itm-tag"><KindIcon size={17} />{service ? (profile.kindLabels?.service ?? 'Service') : 'Stock Item'}</span>
+        </div>
+        <div className="itm-actions">
+          <Link to={`/billing/stock/labels?id=${product.id}`} className="btn-secondary"><PrinterIcon size={18} /> Labels</Link>
+          {manage && <Link to={`/billing/stock/${product.id}/edit`} className="btn-secondary"><EditIcon size={18} /> Edit</Link>}
+          {!service && <button type="button" className="btn qv-gold" onClick={() => setAdjust({})}><PlusIcon size={18} /> Change stock</button>}
+        </div>
+      </div>
 
-      <div className="card qv-stats">
-        <Stat label={`Price${product.unit === 'pcs' ? '' : ` ${perUnit(product.unit)}`}`} value={formatRupees(product.pricePaise)} />
-        {product.wholesalePricePaise != null && <Stat label={settings.wholesaleLabel} value={formatRupees(product.wholesalePricePaise)} />}
-        <Stat label="Cost" value={product.costPaise != null ? formatRupees(product.costPaise) : '—'} sub={product.costPaise != null && product.pricePaise > 0 ? `${Math.round(((product.pricePaise - product.costPaise) / product.pricePaise) * 100)}% margin` : null} />
-        {!service && <Stat label="In stock" value={qtyLabel(product.stockQty, product.unit)} tone={st?.tone} sub={product.reorderLevel ? `Low at ${qtyLabel(product.reorderLevel, product.unit)}` : null} />}
-        {!service && product.stockQty > 0 && <Stat label="Stock worth" value={formatRupees(Math.round(product.stockQty * (product.costPaise ?? product.pricePaise)))} sub={product.costPaise != null ? 'at cost' : 'at selling price'} />}
+      <div className="card itm-stats">
+        <Figure icon={TagIcon} label={`Price${product.unit === 'pcs' ? '' : ` ${perUnit(product.unit)}`}`} value={formatRupees(product.pricePaise)}>{product.kgPricePaise != null && <span className="itm-sub">{formatRupees(product.kgPricePaise)} per kg</span>}</Figure>
+        {product.wholesalePricePaise != null && <Figure icon={TagIcon} label={settings.wholesaleLabel} value={formatRupees(product.wholesalePricePaise)} />}
+        <Figure icon={CoinsIcon} label="Cost" value={product.costPaise != null ? formatRupees(product.costPaise) : '—'}>
+          {product.costPaise != null && product.pricePaise > 0 && <span className="itm-sub">{Math.round(((product.pricePaise - product.costPaise) / product.pricePaise) * 100)}% margin</span>}
+        </Figure>
+        {!service && (
+          <Figure icon={BoxIcon} label={st ? `In stock · ${st.text}` : 'In stock'} value={qtyLabel(product.stockQty, product.unit)} tone={st?.tone}>
+            {product.reorderLevel > 0 && <span className="itm-low">Low at {qtyLabel(product.reorderLevel, product.unit)}</span>}
+          </Figure>
+        )}
+        {!service && product.stockQty > 0 && (
+          <Figure icon={BarChartIcon} label="Stock worth" value={formatRupees(Math.round(product.stockQty * (product.costPaise ?? product.pricePaise)))}>
+            <span className="itm-sub">{product.costPaise != null ? 'at cost' : 'at selling price'}</span>
+          </Figure>
+        )}
+        <svg className="itm-wave" viewBox="0 0 360 100" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0 100C70 92 90 50 150 48s70 26 110 14 60-58 100-60v98z" fill="currentColor" opacity=".07" />
+          <path d="M90 100c60-6 80-40 130-42s80-2 140-32v74z" fill="currentColor" opacity=".08" />
+        </svg>
       </div>
 
       <div className="qv-item-grid">
         <div className="qv-col">
           {product.tracksBatches && (
             <section className="card qv-section">
-              <h2>Batches</h2>
+              <Head icon={BoxIcon}>Batches</Head>
               {!product.batches.length ? <p className="qv-muted">No batch in stock.</p> : (
                 <table className="qv-table plain">
                   <thead><tr><th>Batch</th><th>Expiry</th><th className="n">Qty</th><th className="n">MRP</th><th /></tr></thead>
@@ -119,60 +174,55 @@ export default function Item() {
           )}
 
           <section className="card qv-section">
-            <h2>Stock history</h2>
+            <Head icon={HistoryIcon}>Stock history</Head>
             {history.isLoading ? <Loader label="Loading" /> : !moves.length ? <p className="qv-muted">No changes yet.</p> : (
-              <table className="qv-table plain">
+              <div className="itm-scroll"><table className="qv-table plain">
                 <thead><tr><th>When</th><th>What</th><th className="n">Change</th><th className="n">After</th></tr></thead>
                 <tbody>
                   {moves.map((m) => (
                     <tr key={m.id}>
-                      <td className="qv-muted">{formatWhen(m.at)}</td>
-                      <td>
+                      <td className="itm-when">{formatWhen(m.at)}</td>
+                      <td className="itm-what">
                         {REASON[m.reason] ?? m.reason}
                         {m.billId && <> · <Link to={`/billing/bills/${m.billId}`}>Bill {m.billNo}</Link></>}
-                        {(m.note || m.byName) && <small className="qv-block qv-muted">{[m.note, m.byName && `by ${m.byName}`].filter(Boolean).join(' · ')}</small>}
+                        {(m.note || m.byName) && <small>{[m.note, m.byName && `by ${m.byName}`].filter(Boolean).join(' · ')}</small>}
                       </td>
-                      <td className={`n b ${m.delta > 0 ? 't-green' : 't-red'}`}>{m.delta > 0 ? '+' : '−'}{qtyLabel(Math.abs(m.delta), product.unit)}</td>
-                      <td className="n qv-muted">{m.after != null ? qtyLabel(m.after, product.unit) : ''}</td>
+                      <td className="n"><span className={`itm-delta ${m.delta > 0 ? 'up' : 'down'}`}>{m.delta > 0 ? '+' : '−'}{qtyLabel(Math.abs(m.delta), product.unit)}</span></td>
+                      <td className="n">{m.after != null ? qtyLabel(m.after, product.unit) : ''}</td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </table></div>
             )}
             {history.hasNextPage && <div className="qv-more"><button type="button" className="btn-secondary" onClick={() => void history.fetchNextPage()} disabled={history.isFetchingNextPage}>Show older</button></div>}
           </section>
         </div>
 
         <aside className="qv-col">
-          {product.imageUrl && (
-            <section className="card qv-section">
-              <div className="qv-photo big"><img src={product.imageUrl} alt={product.name} /></div>
-            </section>
-          )}
           <section className="card qv-section">
-            <h2>Barcode</h2>
+            <Head icon={ScanBarcodeIcon}>Barcode</Head>
             <div className="qv-bars" dangerouslySetInnerHTML={{ __html: barcodeSvg(product.barcode, 44) }} />
-            <p className="mono qv-center">{product.barcode}</p>
+            <p className="itm-code">{product.barcode}</p>
           </section>
           {product.packs.length > 0 && (
             <section className="card qv-section">
-              <h2>Pack sizes</h2>
+              <Head icon={BoxIcon}>Pack sizes</Head>
               {product.packs.map((k) => (
                 <div key={k.name} className="qv-bline">
                   <span>{packLabel(k, product.unit)}{k.wholesalePricePaise != null && <small>{settings.wholesaleLabel} {formatRupees(k.wholesalePricePaise)}</small>}</span>
-                  <b>{formatRupees(k.pricePaise)}</b>
+                  <span className="itm-val">{formatRupees(k.pricePaise)}</span>
                 </div>
               ))}
             </section>
           )}
           {(detail.length > 0 || product.notes) && (
             <section className="card qv-section">
-              <h2>Details</h2>
-              {detail.map(([k, v]) => <div key={k} className="qv-bline"><span className="qv-muted">{k}</span><span>{v}</span></div>)}
+              <Head icon={InfoIcon}>Details</Head>
+              {detail.map(([k, v]) => <div key={k} className="qv-bline"><span>{k}</span><span className="itm-val">{v}</span></div>)}
               {product.notes && <p className="qv-small">{product.notes}</p>}
             </section>
           )}
-          {owner && <button type="button" className="btn-link qv-cancel" onClick={() => void onDelete()}><TrashIcon size={14} /> Delete {profile.item}</button>}
+          {owner && <button type="button" className="itm-delete" onClick={() => void onDelete()}><TrashIcon size={18} /> Delete {profile.item}</button>}
         </aside>
       </div>
 
@@ -182,7 +232,7 @@ export default function Item() {
           product={product}
           batch={adjust.batch}
           onClose={() => setAdjust(null)}
-          onDone={(p, text) => { changed(p); setAdjust(null); setMsg(text); }}
+          onDone={(p, text) => { changed(p); setAdjust(null); toast(text); }}
         />
       )}
     </div>

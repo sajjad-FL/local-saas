@@ -1,0 +1,112 @@
+/* Stock for a restaurant (MenuStock.jsx). */
+/* The page's own width decides the layout: the side menu takes some of a tablet's. */
+.mst { container-type: inline-size; --good: var(--green-hover); --warn-bg: #FEF6E4; --warn-line: #F3D9A8; --warn: #92400E; gap: 14px; }
+[data-theme="dark"] .mst { --good: #6EE7B7; --warn-bg: rgba(217, 119, 6, 0.14); --warn-line: rgba(245, 158, 11, 0.4); --warn: #FCD34D; }
+.mst a { text-decoration: none; }
+
+.mst-head { display: flex; align-items: center; gap: 8px; }
+.mst-head h1 { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.2; letter-spacing: -0.3px; }
+.mst-head > p { margin: 0 auto 0 6px; padding-top: 4px; font-size: 14px; color: var(--text-3); }
+.mst-head h1:nth-last-child(3) { margin-right: auto; }
+.mst .mst-head .btn, .mst .mst-head .btn-secondary { min-height: 40px; font-size: 14px; white-space: nowrap; }
+.mst-head .btn-secondary { background: var(--card-bg); }
+.mst-more { position: relative; }
+.mst-menu { position: absolute; z-index: 12; right: 0; top: 46px; width: 250px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--card-bg); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18); }
+.mst-menu a { display: flex; gap: 10px; padding: 9px 11px; border-radius: 8px; color: var(--text); font-size: 14px; font-weight: 500; }
+.mst-menu a:hover { background: var(--bg-subtle); }
+.mst-menu svg { flex: none; margin-top: 2px; color: var(--text-3); }
+.mst-menu small { display: block; font-size: 13px; font-weight: 400; color: var(--text-3); }
+
+.mst-tools { position: sticky; top: var(--header-h, 56px); z-index: 10; display: flex; align-items: center; gap: 12px; margin: -6px 0; padding: 6px 0; background: var(--bg); }
+.mst-tools .qv-search.small { flex: 0 0 300px; width: 300px; max-width: none; }
+.mst-tools kbd { padding: 0 7px; border: 1px solid var(--border); border-radius: 5px; font: 12px/18px inherit; color: var(--text-3); }
+.mst-tools .qv-search:focus-within kbd { display: none; }
+.mst-tools .qv-chips { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; margin: 0; padding: 2px; scrollbar-width: none; }
+.mst-tools .qv-chip { flex: none; min-height: 36px; }
+.mst-tools .qv-chip.on, .mst-tools .qv-chip.on:hover:not(:disabled) { background: var(--primary) !important; border-color: var(--primary); }
+.mst-tools .qv-chip-n { opacity: 0.75; font-weight: 500; }
+
+.mst-low { display: flex; align-items: center; gap: 10px; padding: 8px 9px 8px 14px; border: 1px solid var(--warn-line); border-radius: 12px; background: var(--warn-bg); color: var(--warn); font-size: 14px; }
+.mst-low svg { flex: none; }
+.mst-low p { flex: 1; min-width: 0; margin: 0; }
+.mst-low button, .mst-low a { display: inline-flex; align-items: center; min-height: 34px; padding: 0 13px; border: 1px solid var(--warn-line); border-radius: 9px; background: var(--card-bg); color: inherit; font-size: 14px; font-weight: 500; white-space: nowrap; }
+.mst-low button:hover { background: var(--card-bg) !important; color: inherit !important; border-color: currentColor; }
+
+.mst-card { border: 1px solid var(--border); border-radius: 12px; background: var(--card-bg); }
+.mst-card > header { display: grid; grid-template-columns: auto auto 1fr 170px 78px; align-items: center; padding: 9px 12px 9px 14px; }
+.mst-icon { display: grid; place-items: center; width: 32px; height: 32px; margin-right: 10px; border-radius: 9px; background: var(--primary-soft); color: var(--primary); }
+[data-theme="dark"] .mst-icon { color: var(--primary-ink); }
+.mst-card h2 { margin: 0; font-size: 15px; font-weight: 650; }
+.mst-count { margin-left: 8px; font-size: 13px; color: var(--text-3); }
+.mst-profit-head { font-size: 13px; color: var(--text-3); transform: translateX(-16px); }
+.mst-card > header > a { display: inline-flex; align-items: center; justify-self: end; gap: 4px; padding: 6px 9px; border-radius: 7px; color: var(--primary-ink); font-size: 13px; font-weight: 500; }
+.mst-card > header > a:hover { background: var(--primary-soft); }
+
+.mst-row { display: grid; grid-template-columns: minmax(170px, 1fr) minmax(320px, 1.35fr) 170px 78px; align-items: center; gap: 16px; padding: 9px 12px 9px 56px; border-top: 1px solid var(--border-subtle); font-size: 14px; }
+.mst-row:hover { background: color-mix(in srgb, var(--surface-hover) 45%, transparent); }
+.mst-card > :last-child { border-radius: 0 0 11px 11px; }
+.mst-name { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; min-width: 0; }
+.mst-name > div { min-width: 0; }
+.mst-name div > a { color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+.mst-name div > a:hover { color: var(--primary-ink); }
+.mst-name small { display: block; font-size: 13px; color: var(--text-3); }
+.mst-name mark { background: #FFE58A; color: #1C1917; border-radius: 3px; }
+.mst .mst-left { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 0; border-radius: 14px; background: var(--bg-subtle); color: var(--text-2); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.mst .mst-left svg { color: var(--primary-ink); }
+.mst button.mst-left:hover { background: var(--primary-soft) !important; color: var(--text) !important; }
+.mst .mst-left.low, .mst button.mst-left.low:hover { background: var(--warn-bg) !important; color: var(--warn) !important; box-shadow: inset 0 0 0 1px var(--warn-line); }
+
+.mst-prices { display: flex; flex-wrap: wrap; gap: 8px; }
+.mst .mst-price { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--card-bg); color: var(--text); font-size: 14px; font-variant-numeric: tabular-nums; }
+.mst button.mst-price:hover { border-color: var(--primary); background: var(--primary-soft) !important; color: var(--text) !important; }
+.mst-price > span { font-size: 13px; font-weight: 400; color: var(--text-3); white-space: nowrap; }
+.mst-price b { font-weight: 650; }
+.mst .mst-price.typing { gap: 5px; padding-right: 4px; border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+.mst .mst-price.typing input { width: 68px; min-height: 0; height: 30px; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--text); font-size: 14px; font-weight: 650; }
+.mst-price.typing input { scroll-margin: 140px 0 40px; }
+.mst .mst-price.typing button { min-height: 28px; padding: 0 11px; border: 0; border-radius: 6px; font-size: 13px; font-weight: 600; }
+
+.mst-profit { font-size: 13px; font-variant-numeric: tabular-nums; }
+.mst-profit b { display: block; font-size: 14px; font-weight: 600; color: var(--good); }
+.mst-profit .bad { color: var(--red-hover); }
+[data-theme="dark"] .mst-profit .bad { color: #FCA5A5; }
+.mst-profit small { font-size: 13px; color: var(--text-3); }
+.mst-profit a { margin-left: -9px; padding: 6px 9px; border-radius: 7px; color: var(--primary-ink); font-weight: 500; }
+.mst-profit a:hover { background: var(--primary-soft); }
+
+.mst-do { display: flex; justify-content: flex-end; gap: 6px; }
+.mst .mst-do > * { display: grid; place-items: center; width: 36px; height: 36px; min-height: 0; padding: 0; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--text-2); }
+.mst .mst-do > :hover { border-color: var(--border); background: var(--card-bg) !important; color: var(--text) !important; }
+.mst .mst-do > button { color: var(--text-3); }
+.mst .mst-row:hover .mst-do > button, .mst .mst-do > button:hover, .mst .mst-do > button:focus-visible { color: var(--red-hover) !important; }
+[data-theme="dark"] .mst .mst-row:hover .mst-do > button { color: #FCA5A5 !important; }
+
+.mst-none { padding: 36px 18px; text-align: center; font-size: 14px; }
+.mst-none b { font-size: 15px; }
+.mst-none p { margin: 4px 0 14px; color: var(--text-3); }
+
+@container (max-width: 860px) {
+  .mst-row { grid-template-columns: minmax(130px, 1fr) minmax(220px, 1.3fr) 130px 78px; gap: 10px; padding-left: 16px; }
+  .mst-card > header { grid-template-columns: auto auto 1fr 130px 78px; }
+  .mst-profit-head { transform: translateX(-10px); }
+  .mst-tools .qv-search.small { flex-basis: 240px; width: 240px; }
+}
+@container (max-width: 640px) {
+  .mst-tools { position: static; flex-direction: column; align-items: stretch; gap: 10px; }
+  .mst-tools .qv-search.small { flex: none; width: 100%; min-height: 44px; }
+  .mst-tools kbd, .mst-keys, .mst-profit-head { display: none; }
+  .mst-tools .qv-chips { flex: none; margin: 0 -16px; padding: 2px 16px; }
+  .mst-card > header { grid-template-columns: auto auto 1fr auto; padding: 9px 10px 9px 12px; }
+  .mst-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 11px 10px 13px 14px; }
+  .mst-prices { grid-column: 1 / -1; grid-row: 2; }
+  .mst .mst-price { min-height: 42px; }
+  .mst .mst-price.typing input { font-size: 16px; }
+  .mst .mst-price.typing button { min-height: 34px; }
+  .mst .mst-left { min-height: 34px; }
+  .mst-do { grid-area: 1 / 2; align-self: start; }
+  .mst-profit { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; }
+  .mst-profit:empty { display: none; }
+  .mst-profit b::before { content: "Profit "; font-weight: 400; color: var(--text-3); }
+  .mst .mst-do > button { color: var(--red-hover); }
+  .mst .mst-do > * { border-color: var(--border); }
+}

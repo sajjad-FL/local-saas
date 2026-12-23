@@ -1,0 +1,58 @@
+/* Colour themes for the signed-in app (Settings > Look). The app shell puts data-color on <html>, so the
+   website, sign-in and customers' pages keep the brand's bronze. "bronze" has no block here: it is styles.css.
+   Green (paid), red (overdue, cancelled) and amber (due) mean the same in every theme. */
+
+/* ---------- light ---------- */
+:root[data-color="blue"]:not([data-theme="dark"]) {
+  --primary: #1F5FBF; --primary-hover: #184C99; --primary-soft: #E6EFFB; --primary-border: #BBD2F1; --primary-ink: #184C99; --primary-2: #8DB4EA;
+  --bg: #F3F6FA; --bg-subtle: #F0F4F9; --surface-hover: #F3F6FA; --border: #DBE3ED; --border-subtle: #EAEFF5; --line-strong: #C3CFDE;
+  --text: #142033; --text-2: #3B4960; --text-3: #5F6D82; --text-muted: #7C899C;
+  --espresso: #10233F; --sidebar-surface: #1B3154; --sidebar-border: #2A4268; --sidebar-text: #F5F8FC; --sidebar-text-muted: #B9C8DE; --sidebar-hover: #1D355A; --sidebar-label: #8FA5C4;
+  --panel: #F8FAFD; --track: #DBE3ED; --track-soft: #EAEFF5;
+}
+:root[data-color="teal"]:not([data-theme="dark"]) {
+  --primary: #0F6B5C; --primary-hover: #0B5448; --primary-soft: #DFF1EC; --primary-border: #AED8CD; --primary-ink: #0B5448; --primary-2: #7FC2B4;
+  --bg: #F2F7F5; --bg-subtle: #EEF5F2; --surface-hover: #F2F7F5; --border: #D5E3DE; --border-subtle: #E7F0ED; --line-strong: #BACFC8;
+  --text: #12241F; --text-2: #38504A; --text-3: #5A6F69; --text-muted: #778A84;
+  --espresso: #0C2E29; --sidebar-surface: #163E37; --sidebar-border: #245149; --sidebar-text: #F3FAF8; --sidebar-text-muted: #AFCDC6; --sidebar-hover: #18443C; --sidebar-label: #85ABA2;
+  --panel: #F8FBFA; --track: #D5E3DE; --track-soft: #E7F0ED;
+}
+:root[data-color="plum"]:not([data-theme="dark"]) {
+  --primary: #7B2D5E; --primary-hover: #62224A; --primary-soft: #F7E8F1; --primary-border: #E2BFD3; --primary-ink: #62224A; --primary-2: #CE97B8;
+  --bg: #FAF6F8; --bg-subtle: #F8F2F5; --surface-hover: #FAF6F8; --border: #E9DCE4; --border-subtle: #F3EAEF; --line-strong: #D6C2CD;
+  --text: #27161F; --text-2: #523E49; --text-3: #76616C; --text-muted: #907C87;
+  --espresso: #2E1226; --sidebar-surface: #411E37; --sidebar-border: #553049; --sidebar-text: #FCF7FA; --sidebar-text-muted: #D6B9CB; --sidebar-hover: #47223C; --sidebar-label: #B38DA4;
+  --panel: #FCFAFB; --track: #E9DCE4; --track-soft: #F3EAEF;
+}
+
+/* ---------- dark ---------- */
+:root[data-color="blue"][data-theme="dark"] {
+  --primary: #3A7DE0; --primary-hover: #4C8BE8; --primary-soft: rgba(80, 145, 240, 0.17); --primary-border: rgba(80, 145, 240, 0.38); --primary-ink: #A9CBFA; --primary-2: #8DB4EA;
+  --sidebar-bg: #070C14; --sidebar-surface: #101826; --sidebar-border: #22304A; --sidebar-text: #F3F6FA; --sidebar-text-muted: #B4C1D4; --sidebar-hover: #162136;
+  --card-bg: #151D2B; --surface: #151D2B; --surface-hover: #1E2A3E; --bg: #0B111B; --bg-subtle: #101826;
+  --border: rgba(150, 185, 235, 0.13); --border-subtle: rgba(150, 185, 235, 0.07); --text: #F3F6FA; --text-2: #D5DEEA; --text-3: #9AA8BC; --text-muted: #6F7D92;
+}
+:root[data-color="teal"][data-theme="dark"] {
+  --primary: #178B78; --primary-hover: #1C9C87; --primary-soft: rgba(45, 180, 155, 0.16); --primary-border: rgba(45, 180, 155, 0.36); --primary-ink: #93DCCD; --primary-2: #7FC2B4;
+  --sidebar-bg: #060E0C; --sidebar-surface: #0E1A17; --sidebar-border: #1E3831; --sidebar-text: #F2F8F6; --sidebar-text-muted: #AFC6C0; --sidebar-hover: #13251F;
+  --card-bg: #14211E; --surface: #14211E; --surface-hover: #1C2F2A; --bg: #0A1311; --bg-subtle: #0E1A17;
+  --border: rgba(150, 225, 205, 0.12); --border-subtle: rgba(150, 225, 205, 0.06); --text: #F2F8F6; --text-2: #D2E1DC; --text-3: #98ACA6; --text-muted: #6C807A;
+}
+:root[data-color="plum"][data-theme="dark"] {
+  --primary: #BC5A97; --primary-hover: #C868A4; --primary-soft: rgba(205, 95, 160, 0.17); --primary-border: rgba(205, 95, 160, 0.38); --primary-ink: #EDB3D3; --primary-2: #CE97B8;
+  --sidebar-bg: #0E070C; --sidebar-surface: #1A0F16; --sidebar-border: #3A2232; --sidebar-text: #FAF5F8; --sidebar-text-muted: #CDB7C4; --sidebar-hover: #27171F;
+  --card-bg: #21161D; --surface: #21161D; --surface-hover: #302029; --bg: #130B10; --bg-subtle: #1A0F16;
+  --border: rgba(235, 175, 212, 0.12); --border-subtle: rgba(235, 175, 212, 0.06); --text: #FAF5F8; --text-2: #E6D9E0; --text-3: #AE9BA6; --text-muted: #806E79;
+}
+
+/* the brand's gold accents follow the theme too */
+:root:is([data-color="blue"], [data-color="teal"], [data-color="plum"]) {
+  --brand: var(--primary); --brand-hover: var(--primary-hover);
+  --gold: var(--primary-2); --gold-bright: var(--primary-2); --gold-soft: var(--primary-soft);
+  --gradient-gold: linear-gradient(180deg, var(--primary) 0%, var(--primary-hover) 100%);
+}
+
+/* the picker in Settings */
+.st-colors { flex-wrap: wrap; }
+.st-colors i { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+@media (max-width: 640px) { .st-row > .st-seg.st-colors { grid-auto-flow: row; grid-template-columns: 1fr 1fr; } }

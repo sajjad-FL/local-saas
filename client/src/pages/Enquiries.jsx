@@ -65,10 +65,12 @@ export default function Enquiries() {
   const { data: rooms = [] } = useQuery({ queryKey: ['rooms', biz._id], queryFn: () => api(`/businesses/${biz._id}/rooms`), enabled: biz.type === 'hostel' });
 
   const patch = useMutation({
+    meta: { done: (_, { body }) => (body.status === 'joined' ? null : 'Enquiry updated.'), fail: true },
     mutationFn: ({ id, body }) => api(`/businesses/${biz._id}/enquiries/${id}`, { method: 'PATCH', body }),
     onSuccess: () => ['enquiries', 'dashboard'].forEach((k) => qc.invalidateQueries({ queryKey: [k, biz._id] })),
   });
   const remove = useMutation({
+    meta: { done: 'Enquiry deleted.', fail: true },
     mutationFn: (id) => api(`/businesses/${biz._id}/enquiries/${id}`, { method: 'DELETE' }),
     onSuccess: () => ['enquiries', 'dashboard'].forEach((k) => qc.invalidateQueries({ queryKey: [k, biz._id] })),
   });
@@ -483,6 +485,7 @@ export function EnquiryModal({ biz, plans, enquiry, canDelete, onDelete, onJoine
   }));
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const save = useMutation({
+    meta: { done: enquiry ? 'Enquiry saved.' : 'Enquiry added.' },
     mutationFn: () => {
       const body = { ...form, followUpOn: form.followUpOn || null };
       return enquiry

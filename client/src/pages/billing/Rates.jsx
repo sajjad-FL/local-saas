@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
+import { toast } from '../../toast.jsx';
 import { SearchIcon, Loader } from '../../ui.jsx';
 import { shopApi, formatRupees, parseRupeesInput, perUnit, packLabel, searchProducts, shopProfile } from '../../billing/lib.js';
 import { useShopSettings, useShopProducts, PageHead, Empty } from '../../billing/parts.jsx';
@@ -18,8 +19,6 @@ export default function Rates() {
   const profile = shopProfile(settings?.shopKind);
   const [q, setQ] = useState('');
   const [edits, setEdits] = useState({}); // "id" | "id#pack" | "id~w" -> text
-  const [msg, setMsg] = useState(null);
-  const [err, setErr] = useState(null);
   const [saving, setSaving] = useState(false);
   const trade = settings?.wholesaleEnabled;
 
@@ -44,13 +43,12 @@ export default function Rates() {
   );
 
   async function save() {
-    setErr(null);
     const byId = new Map();
     for (const [key, text] of Object.entries(edits)) {
       const wholesale = key.endsWith('~w');
       const [id, pack] = key.replace(/~w$/, '').split('#');
       const value = text.trim() === '' && wholesale ? null : parseRupeesInput(text);
-      if (value === null && !wholesale) return setErr('Every price must be a number.');
+      if (value === null && !wholesale) return toast.error('Every price must be a number.');
       const item = byId.get(id) ?? { id };
       if (pack) {
         item.packs = item.packs ?? [];
@@ -65,9 +63,9 @@ export default function Rates() {
       const res = await shopApi(biz._id, '/products/rates', { method: 'POST', body: { items: [...byId.values()] } });
       queryClient.invalidateQueries({ queryKey: ['qv-products', biz._id] });
       setEdits({});
-      setMsg(`New prices saved for ${res.items.length} ${res.items.length === 1 ? profile.item : profile.items}.`);
+      toast(`New prices saved for ${res.items.length} ${res.items.length === 1 ? profile.item : profile.items}.`);
     } catch (x) {
-      setErr(x.message);
+      toast.error(x.message);
     } finally {
       setSaving(false);
     }
@@ -81,8 +79,6 @@ export default function Rates() {
         <Link to="/billing/stock" className="btn-secondary">Back</Link>
         <button type="button" className="btn qv-gold" onClick={() => void save()} disabled={!changed || saving}>{saving ? 'Saving…' : changed ? `Save ${changed} ${changed === 1 ? 'price' : 'prices'}` : 'Save prices'}</button>
       </PageHead>
-      {msg && <div className="qv-toast ok" role="status">{msg}</div>}
-      {err && <div className="qv-error" role="alert">{err}</div>}
       <label className="qv-search small">
         <SearchIcon size={16} />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Find a ${profile.item}`} aria-label="Find" />

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
+import { toast } from '../toast.jsx';
 import { Logo } from '../brand.jsx';
 import { ShieldIcon, LogOutIcon } from '../ui.jsx';
 
@@ -20,6 +21,7 @@ export default function FirstPassword({ me, onLogout }) {
     setBusy(true); setError('');
     try {
       await api('/me/password', { method: 'POST', body: { currentPassword: current, newPassword: next } });
+      toast('Password changed.');
       await qc.invalidateQueries({ queryKey: ['me'] });
     } catch (err) {
       setError(err.message);

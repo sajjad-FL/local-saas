@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
+import { toast } from '../../toast.jsx';
 import { Loader } from '../../ui.jsx';
 import { shopApi, formatRupees, qtyLabel, expiryLabel } from '../../billing/lib.js';
 import { useShopProducts, PageHead, Tabs, Empty, Stat } from '../../billing/parts.jsx';
@@ -16,7 +17,6 @@ export default function Expiry() {
   const queryClient = useQueryClient();
   const [days, setDays] = useState(90);
   const [open, setOpen] = useState(null); // { product, batch }
-  const [msg, setMsg] = useState(null);
   const { data: products } = useShopProducts(biz._id);
   const { data, error, isLoading } = useQuery({ queryKey: ['qv-expiring', biz._id, days], queryFn: () => shopApi(biz._id, `/batches/expiring?days=${days}`) });
 
@@ -29,7 +29,6 @@ export default function Expiry() {
   return (
     <div className="qv-page">
       <PageHead crumbs={[{ label: 'Stock', to: '/billing/stock' }, { label: 'Expiry' }]} title="Expiry" kicker="Batches with stock that are expired or expire soon" />
-      {msg && <div className="qv-toast ok" role="status">{msg}</div>}
       {data && (
         <div className="card qv-stats">
           <Stat label="Expired" value={data.expired} tone={data.expired ? 'red' : null} />
@@ -69,7 +68,7 @@ export default function Expiry() {
           onClose={() => setOpen(null)}
           onDone={(_, text) => {
             setOpen(null);
-            setMsg(text);
+            toast(text);
             queryClient.invalidateQueries({ queryKey: ['qv-expiring', biz._id] });
             queryClient.invalidateQueries({ queryKey: ['qv-products', biz._id] });
           }}

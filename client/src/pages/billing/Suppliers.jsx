@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
+import { toast } from '../../toast.jsx';
 import { PlusIcon, SearchIcon, Loader } from '../../ui.jsx';
 import { shopApi, qs, formatRupees, formatWhen, normalizeWhatsApp, parseRupeesInput, shopProfile } from '../../billing/lib.js';
 import { useShopSettings, PageHead, Tabs, Empty, Modal, Field, Stat } from '../../billing/parts.jsx';
@@ -72,6 +73,7 @@ export default function Suppliers() {
           onSave={async (body) => {
             const res = await shopApi(biz._id, '/suppliers', { method: 'POST', body });
             queryClient.invalidateQueries({ queryKey: ['qv-suppliers', biz._id] });
+            toast(`${res.supplier.name} added.`);
             navigate(`/billing/suppliers/${res.supplier.id}`);
           }}
         />

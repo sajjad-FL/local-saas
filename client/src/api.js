@@ -1,5 +1,8 @@
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
+// The API is down, restarting or out of reach: its own errors always come as JSON with a reason.
+const NO_ANSWER = 'The server is not answering. Check your internet, wait a few seconds and try again.';
+
 export async function api(path, opts = {}) {
   const res = await fetch(`${API_BASE}/api${path}`, {
     ...opts,
@@ -9,14 +12,14 @@ export async function api(path, opts = {}) {
       ...opts.headers,
     },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  }).catch((e) => { throw e.name === 'AbortError' ? e : new Error(NO_ANSWER); });
   if (res.status === 401 && !path.startsWith('/auth')) {
     localStorage.removeItem('token');
     location.href = '/login';
   }
   if (!res.ok) {
     // some hosts send no status text (HTTP/2), so always fall back to the code
-    const message = (await res.json().catch(() => ({}))).error || res.statusText || `Request failed (${res.status})`;
+    const message = (await res.json().catch(() => ({}))).error || (res.status >= 500 ? NO_ANSWER : res.statusText) || `Request failed (${res.status})`;
     const err = new Error(message);
     err.status = res.status;
     throw err;
