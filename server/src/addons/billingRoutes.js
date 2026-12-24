@@ -23,6 +23,7 @@ import {
 import { bad, escapeHtml as e, publicBase, wrap } from './common.js';
 import { SHOP_KINDS, lineDetail, shopKindOf } from './shopKinds.js';
 import { gstBreakup, invoiceHtml, savedPaise } from './invoice.js';
+import { billPdf, canMakeBillPdf } from './billPdf.js';
 import { LIST_SELECT, MARK_STOCKED, escapeRegex, logStock, roundQty, serializeListItem, stockUnits } from './stock.js';
 import { changeBatches, putBack, sellOrder, takeUnits, unitsToReturn } from './batches.js';
 
@@ -75,7 +76,8 @@ function serializeCustomer(req, c, settings) {
 
 function serializeBill(req, b) {
   const shareUrl = billUrl(req, b);
-  const whatsappText = billMessage({ shopName: req.business.name, bill: b, url: shareUrl, timeZone: tz(req) });
+  const pdfUrl = canMakeBillPdf({ ...req.shopSettings, name: req.business.name }, b) ? `${shareUrl}.pdf` : null;
+  const whatsappText = billMessage({ shopName: req.business.name, bill: b, url: shareUrl, pdfUrl, timeZone: tz(req) });
   return {
     id: String(b._id),
     number: b.number,
@@ -355,7 +357,7 @@ billingRoutes.post('/customers', wrap(async (req, res) => {
   const b = req.body ?? {};
   const phone = cleanPhone(b.phone);
   if (await InventoryCustomer.exists({ businessId: bizId(req), phone })) throw bad(409, 'A customer with this number already exists');
-  const customer = await upsertCustomer(req, { phone, name: cleanName(b.name), promoOptIn: b.promoOptIn === true });
+  const customer = await upsertCustomer(req, { phone, name: cleanName(b.name), promoOptIn: b.promoOptIn !== false });
   res.status(201).json({ customer: serializeCustomer(req, customer, await shopSettings(req)) });
 }));
 
@@ -1360,20 +1362,17 @@ const page = (title, body) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${e(title)}</title><style>${BILL_CSS}</style></head><body><main>${body}</main></body></html>`;
 
-billPages.get(['/bill/:token', '/api/bill/:token'], wrap(async (req, res) => {
-  const token = String(req.params.token);
+/** A shared bill as invoice.js and billPdf.js take it: [shop, bill, options]. Null when the link isn't active. */
+async function sharedBill(token) {
   const bill = /^[\w-]{10,40}$/.test(token) ? await InventoryBill.findOne({ shareToken: token }) : null;
   const biz = bill && await Business.findById(bill.businessId);
-  res.set('Cache-Control', 'no-store');
-  if (!bill || !biz || biz.status === 'suspended' || !biz.addons?.shopInventory) {
-    return res.status(404).type('html').send(page('Bill not available', '<div class="slip"><h1>Bill not available</h1><p class="muted">This bill link isn\'t active any more.</p></div>'));
-  }
+  if (!bill || !biz || biz.status === 'suspended' || !biz.addons?.shopInventory) return null;
   const settings = await InventoryShop.findOne({ businessId: biz._id }).lean() || {};
   const due = billDue(bill);
   const number = String(bill.billNo || bill.number);
   const upi = due > 0 ? upiLink({ upiId: settings.upiId, payee: biz.name, amountPaise: due, note: `Bill ${number}` }) : null;
   const by = !bill.cashierName && bill.createdBy ? await User.findById(bill.createdBy).select('name').lean() : null;
-  res.type('html').send(invoiceHtml(
+  return [
     {
       kind: shopKindOf(biz),
       name: biz.name,
@@ -1418,7 +1417,27 @@ billPages.get(['/bill/:token', '/api/bill/:token'], wrap(async (req, res) => {
       cancelled: !!bill.cancelledAt,
     },
     { paper: 'screen', payUrl: upi, payLabel: `Pay ${rupees(due)} by UPI` },
-  ));
+  ];
+}
+
+const billGone = (res) => res.status(404).type('html').send(page('Bill not available', '<div class="slip"><h1>Bill not available</h1><p class="muted">This bill link isn\'t active any more.</p></div>'));
+
+// The same bill as a PDF file to keep. A bill the PDF font can't draw (a Hindi name) opens as the web page.
+billPages.get(['/bill/:token.pdf', '/api/bill/:token.pdf'], wrap(async (req, res) => {
+  const found = await sharedBill(String(req.params.token));
+  res.set('Cache-Control', 'no-store');
+  if (!found) return billGone(res);
+  const [shop, bill] = found;
+  if (!canMakeBillPdf(shop, bill)) return res.redirect(302, `${publicBase(req)}/api/bill/${req.params.token}`);
+  res.set({ 'Content-Type': 'application/pdf', 'X-Robots-Tag': 'noindex', 'Content-Disposition': `inline; filename="Bill-${bill.billNo.replace(/[^\w.-]+/g, '-')}.pdf"` });
+  billPdf(...found).pipe(res);
+}));
+
+billPages.get(['/bill/:token', '/api/bill/:token'], wrap(async (req, res) => {
+  const found = await sharedBill(String(req.params.token));
+  res.set('Cache-Control', 'no-store');
+  if (!found) return billGone(res);
+  res.type('html').send(invoiceHtml(...found));
 }));
 
 // The Play Store needs a privacy policy and a way to ask for deletion, both at a public URL.

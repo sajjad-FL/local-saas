@@ -127,13 +127,13 @@ inventoryTombstoneSchema.index({ businessId: 1, at: 1 });
 export const InventoryTombstone = model('InventoryTombstone', inventoryTombstoneSchema);
 
 // QEVION billing: a shop's customers, saved from bills by their WhatsApp number.
-// promoOptIn is the customer's yes to offers on WhatsApp; promotions only go to them.
+// promoOptIn: gets offers on WhatsApp. On for a new customer; off once they say no, and then it stays off.
 // balancePaise is what they owe the shop (credit / udhaar); below 0 is an advance.
 const inventoryCustomerSchema = new Schema({
   businessId: { type: Schema.Types.ObjectId, ref: 'Business', required: true },
   phone: { type: String, required: true }, // WhatsApp number, digits with country code (91XXXXXXXXXX)
   name: { type: String, trim: true, maxlength: 100 },
-  promoOptIn: { type: Boolean, default: false },
+  promoOptIn: { type: Boolean, default: true },
   optInAt: Date,
   billCount: { type: Number, default: 0 },
   totalSpentPaise: { type: Number, default: 0 },

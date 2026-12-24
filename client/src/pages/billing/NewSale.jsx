@@ -11,7 +11,7 @@ import ExpenseButton from '../../billing/ExpenseButton.jsx';
 import {
   shopApi, loadAllProducts, useCart, searchProducts, barcodeKey, stockMessage, isOut, isLow, isService, neverStocked,
   formatRupees, parseRupeesInput, qtyLabel, perUnit, billTotals, priceFor, findPack, packLabel, normalizeWhatsApp,
-  upiLink, shopProfile, sellOrder, isExpiredIso, laterTab, roundQty, soldBothWays, orderSections,
+  upiLink, shopProfile, sellOrder, isExpiredIso, laterTab, roundQty, soldBothWays, orderSections, visitText
 } from '../../billing/lib.js';
 import { Modal, Seg, takesDues, canManage } from '../../billing/parts.jsx';
 import HowMuch from '../../billing/HowMuch.jsx';
@@ -290,7 +290,7 @@ export default function NewSale() {
     <div className="qv-cust">
       {lookingUp ? <span className="qv-muted">Checking…</span> : known ? (
         <>
-          <span className="badge gray">Returning · {known.billCount} {known.billCount === 1 ? 'bill' : 'bills'}</span>
+          <span className="badge gray">{visitText(known)}</span>
           {known.balancePaise > 0 && <span className="badge amber">Owes {formatRupees(known.balancePaise)}</span>}
         </>
       ) : <span className="qv-muted">New customer, saved with this bill</span>}

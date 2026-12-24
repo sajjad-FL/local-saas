@@ -433,6 +433,20 @@ export async function addNumberAndSend(bizId, billId, { phone, name, promoOptIn 
   }
 }
 
+/** What the shop knows about a saved customer, in plain words: "Bought 3 times before · last on 20 Dec". */
+export function visitText(c, now = new Date()) {
+  if (!(c.billCount > 0)) return 'Saved customer · no bills yet';
+  const times = c.billCount === 1 ? 'Bought once before' : `Bought ${c.billCount} times before`;
+  if (!c.lastBillAt) return times;
+  const at = new Date(c.lastBillAt);
+  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((midnight(now) - midnight(at)) / 86400000);
+  if (days <= 0) return `${times} · last today`;
+  if (days === 1) return `${times} · last yesterday`;
+  const date = at.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', ...(at.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+  return `${times} · last on ${date}`;
+}
+
 export const formatWhen = (iso) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
 /** A random id for one save (the server ignores the same one sent twice). */

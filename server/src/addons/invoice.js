@@ -89,7 +89,7 @@ export function orderLabel(orderType, tableNo) {
 }
 
 /** A restaurant line as the roll prints it: "Rasgulla 22", "Dal Makhani Half 90" (name, portion, price). */
-function dishLabel(l) {
+export function dishLabel(l) {
   const portion = l.unitLabel ? '' : (/^[\d.]+ (.+)$/.exec(l.qtyLabel || '')?.[1] ?? '');
   const price = l.pricePaise % 100 ? (l.pricePaise / 100).toFixed(2) : String(l.pricePaise / 100);
   const name = [l.name, l.detail, portion].filter(Boolean).join(' ');
@@ -177,6 +177,109 @@ function restaurantBillHtml(shop, bill, opts) {
 </div></body></html>`;
 }
 
+/** A shop's bill on a phone, as a PDF or on A4: plain white, like a printed invoice. Thermal rolls have their own layout below. */
+function sheetBillHtml(shop, bill, opts) {
+  const screen = (opts.paper || 'screen') === 'screen';
+  const tz = bill.timeZone || 'Asia/Kolkata';
+  const sold = new Date(bill.soldAt);
+  const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: tz }).format(sold);
+  const gst = shop.gstin ? gstBreakup(bill) : null;
+  const saved = savedPaise(bill);
+  const title = shop.gstin ? 'Tax invoice' : 'Bill';
+  const looseQty = bill.items.some((l) => l.unitLabel);
+  const totalQty = bill.items.reduce((s, l) => s + l.qty, 0);
+  const status = bill.cancelled ? ['Cancelled', 'bad'] : bill.duePaise > 0 ? ['Payment due', 'due'] : ['Paid', 'ok'];
+
+  const rows = bill.items.map((l) => {
+    const subs = [
+      l.detail, l.extra, l.hsn && shop.gstin ? `HSN ${l.hsn}${l.gstRate != null ? ` · GST ${l.gstRate}%` : ''}` : '',
+      l.returnedQty ? `${l.returnedLabel || qtyNum(l.returnedQty)} returned` : '',
+    ].filter(Boolean).map((t) => `<div class="sub">${esc(t)}</div>`).join('');
+    return `<tr><td>${esc(l.name)}${subs}</td><td class="n">${esc(l.qtyLabel || qtyNum(l.qty))}</td><td class="n">${money(l.pricePaise)}</td><td class="n">${money(l.totalPaise)}</td></tr>`;
+  }).join('');
+  const line = (label, value, cls = '') => `<div class="line ${cls}"><span>${label}</span><span>${value}</span></div>`;
+  const sum = (key) => (gst || []).reduce((s, g) => s + g[key], 0);
+
+  const css = `
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:14px;line-height:1.45;color:#1A1F27;background:${screen ? '#EEF0F3' : '#fff'};font-variant-numeric:tabular-nums;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .inv{max-width:${screen ? 520 : 640}px;margin:${screen ? '16px auto' : '0 auto'};background:#fff;padding:${screen ? '24px 20px' : '8px 0'};${screen ? 'border:1px solid #DDE1E7' : ''}}
+  .head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:16px;border-bottom:2px solid #12305C}
+  h1{margin:0 0 4px;font-size:20px;line-height:1.25;font-weight:600;color:#12305C;overflow-wrap:anywhere}
+  .head p{margin:0;font-size:13px;color:#4C5563}
+  .doc{text-align:right;white-space:nowrap}
+  .doc b{display:block;font-size:16px;line-height:25px;font-weight:600}
+  .st{display:inline-block;margin-top:4px;padding:2px 8px;border-radius:4px;font-size:12px;font-weight:600}
+  .ok{background:#E3F4EA;color:#0B5B35}.due{background:#FDF0D8;color:#7A4A00}.bad{background:#FBE3E1;color:#93000A}
+  .meta{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;padding:16px 0}
+  .meta small{display:block;font-size:12px;color:#667080}
+  .meta span{font-weight:500;overflow-wrap:anywhere}
+  table{width:100%;border-collapse:collapse}
+  tr{break-inside:avoid}
+  th{background:#F2F4F7;font-size:12px;font-weight:500;color:#4C5563;text-align:left;padding:8px}
+  td{padding:10px 8px;border-bottom:1px solid #E6E9EE;vertical-align:top;overflow-wrap:anywhere}
+  .n{text-align:right;white-space:nowrap}
+  .sub{font-size:12px;color:#667080}
+  .sums{margin:12px 0 0 auto;max-width:300px;padding:0 8px}
+  .line{display:flex;justify-content:space-between;gap:16px;padding:4px 0;color:#4C5563}
+  .line.tot{margin:4px 0;padding:10px 0;border-top:1px solid #1A1F27;border-bottom:1px solid #1A1F27;font-size:18px;font-weight:600;color:#1A1F27}
+  .line.owe{font-weight:600;color:#7A4A00}
+  .line.save{color:#0B5B35}
+  .pay{display:block;margin:16px 0 0;background:#0B5B35;color:#fff;text-align:center;text-decoration:none;font-weight:600;padding:12px;border-radius:8px}
+  .gst{margin-top:24px;font-size:13px}
+  .gst h2{margin:0 0 8px;font-size:13px;font-weight:600}
+  .gst td{padding:6px 8px}.gst tr:last-child td{font-weight:600}
+  .end{margin-top:24px;padding-top:16px;border-top:1px solid #E6E9EE;text-align:center;font-size:13px;color:#4C5563}
+  .bc{display:block;margin:0 auto 12px;max-width:180px;height:32px}
+  ${screen ? `
+  body{font-size:13px}
+  .inv{width:calc(100% - 32px);max-width:360px;padding:16px 14px}
+  .head{gap:12px;padding-bottom:12px}h1{font-size:17px}.head p{font-size:12px}.doc b{font-size:14px;line-height:21px}.st{font-size:11px}
+  .meta{gap:8px 12px;padding:12px 0}.meta small,.sub{font-size:11px}
+  th{font-size:11px;padding:6px 5px}td{padding:8px 5px}
+  .sums{margin-top:8px;max-width:none;padding:0 5px}.line{padding:3px 0}.line.tot{padding:8px 0;font-size:16px}
+  .gst{margin-top:16px;font-size:12px}.gst td{padding:5px}
+  .end{margin-top:16px;padding-top:12px;font-size:12px}.bc{max-width:150px;height:28px;margin-bottom:8px}
+  @media print{body{background:#fff}.inv{width:auto;max-width:520px;border:0;margin:0 auto;padding:0}.pay{display:none}}` : '@page{margin:12mm}'}`;
+
+  const heading = `${title} ${esc(bill.billNo)} · ${esc(shop.name)}`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${heading}</title><meta name="robots" content="noindex">
+<meta property="og:title" content="${title} from ${esc(shop.name)}"><meta property="og:description" content="${esc(`${rupee(bill.totalPaise)} · ${date} · No. ${bill.billNo}`)}">
+<style>${css}</style></head><body>
+<div class="inv">
+  <div class="head">
+    <div><h1>${esc(shop.name)}</h1>
+      ${shop.address ? `<p>${esc(shop.address)}</p>` : ''}
+      ${shop.phone ? `<p>Phone ${esc(shop.phone)}</p>` : ''}
+      ${shop.gstin ? `<p>GSTIN ${esc(shop.gstin)}</p>` : ''}
+      ${shop.licenceNo ? `<p>Drug licence ${esc(shop.licenceNo)}</p>` : ''}
+    </div>
+    <div class="doc"><b>${title}</b><span class="st ${status[1]}">${status[0]}</span></div>
+  </div>
+  <div class="meta">
+    <div><small>Bill no.</small><span>${esc(bill.billNo)}</span></div>
+    <div><small>Date</small><span>${date}, ${fmtTime(sold, tz)}</span></div>
+    ${bill.customerName || bill.customerPhone ? `<div><small>Billed to</small><span>${[bill.customerName, bill.customerPhone].filter(Boolean).map(esc).join('<br>')}</span></div>` : ''}
+    ${bill.byName ? `<div><small>Billed by</small><span>${esc(bill.byName)}</span></div>` : ''}
+  </div>
+  <table><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr></thead><tbody>${rows}</tbody></table>
+  <div class="sums">
+    ${line(`${bill.items.length} ${bill.items.length === 1 ? 'item' : 'items'}${looseQty ? '' : `, ${qtyNum(totalQty)} qty`}`, bill.discountPaise > 0 ? '' : gst ? 'Tax included' : '')}
+    ${bill.discountPaise > 0 ? line('Subtotal', rupee(bill.subtotalPaise)) + line('Discount', `−${rupee(bill.discountPaise)}`) : ''}
+    ${line('Total', rupee(bill.totalPaise), 'tot')}
+    ${bill.returnedPaise > 0 ? line('Returned', `−${rupee(bill.returnedPaise)}`) : ''}
+    ${bill.paymentMode === 'credit'
+      ? (bill.paidPaise > 0 ? line('Paid', rupee(bill.paidPaise)) : '') + (bill.duePaise > 0 ? line('Balance due', rupee(bill.duePaise), 'owe') : '')
+      : line('Payment', esc(bill.paymentLabel || bill.paymentMode))}
+    ${saved > 0 ? line('You saved', rupee(saved), 'save') : ''}
+  </div>
+  ${opts.payUrl ? `<a class="pay" href="${esc(opts.payUrl)}">${esc(opts.payLabel || 'Pay by UPI')}</a>` : ''}
+  ${gst ? `<div class="gst"><h2>GST summary</h2><table><thead><tr><th>Rate</th><th class="n">Taxable</th><th class="n">CGST</th><th class="n">SGST</th></tr></thead><tbody>${gst.map((g) => `<tr><td>${g.rate}%</td><td class="n">${money(g.taxablePaise)}</td><td class="n">${money(g.cgstPaise)}</td><td class="n">${money(g.sgstPaise)}</td></tr>`).join('')}<tr><td>Total</td><td class="n">${money(sum('taxablePaise'))}</td><td class="n">${money(sum('cgstPaise'))}</td><td class="n">${money(sum('sgstPaise'))}</td></tr></tbody></table></div>` : ''}
+  <div class="end">${code128Svg(bill.billNo)}${shop.footer ? esc(shop.footer) : 'Thank you for shopping with us.'}</div>
+</div></body></html>`;
+}
+
 /**
  * The invoice as HTML.
  * shop: { kind, name, address, phone, gstin, licenceNo, footer }  (kind 'restaurant': the counter receipt above)
@@ -189,7 +292,7 @@ function restaurantBillHtml(shop, bill, opts) {
 export function invoiceHtml(shop, bill, opts = {}) {
   if (shop.kind === 'restaurant') return restaurantBillHtml(shop, bill, opts);
   const paper = opts.paper || 'screen';
-  const thermal = paper === '58' || paper === '80';
+  if (paper !== '58' && paper !== '80') return sheetBillHtml(shop, bill, opts);
   const tz = bill.timeZone || 'Asia/Kolkata';
   const sold = new Date(bill.soldAt);
   const gst = shop.gstin ? gstBreakup(bill) : null;
@@ -221,8 +324,8 @@ export function invoiceHtml(shop, bill, opts = {}) {
 
   const css = `
   *{box-sizing:border-box}
-  body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#191C1E;background:${paper === 'screen' ? '#EEF1F5' : '#fff'};-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  .inv{max-width:${paper === 'a4' ? '560px' : '480px'};margin:${paper === 'screen' ? '16px auto 32px' : '0 auto'};background:#fff;${paper === 'screen' ? 'border-radius:16px;overflow:hidden;box-shadow:0 2px 16px rgba(0,36,76,.10)' : ''}}
+  body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#191C1E;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .inv{max-width:480px;margin:0 auto;background:#fff;}
   .head{background:linear-gradient(135deg,#00244C,#0B3A6E);color:#fff;text-align:center;padding:22px 16px 18px}
   .head h1{margin:0;font-size:26px;letter-spacing:.06em;text-transform:uppercase;font-weight:800}
   .head p{margin:6px 0 0;font-size:14px;opacity:.92}
@@ -267,7 +370,7 @@ export function invoiceHtml(shop, bill, opts = {}) {
   .foot{text-align:center;color:#545F72;font-size:12px;margin:2px 0}
   .void{background:#FFDAD6;color:#93000A;border-radius:8px;padding:8px;text-align:center;font-weight:700;margin:10px 0}
   .pay{display:block;margin:14px 0 0;background:#05603F;color:#fff;text-align:center;text-decoration:none;font-weight:700;padding:13px;border-radius:10px}
-  ${thermal ? `
+  
   @page{margin:3mm 2mm}
   body{font-size:${paper === '58' ? 10 : 11}px;color:#000}
   .inv{max-width:none;margin:0}
@@ -279,8 +382,7 @@ export function invoiceHtml(shop, bill, opts = {}) {
   .total{background:none;color:#000;border:1.5px solid #000;border-radius:4px;padding:6px 8px}.total span:last-child{font-size:1.5em}
   .saved{background:none;color:#000;border:1px solid #000;padding:2px 6px}.paid,.line,.count{color:#000;font-size:1em}
   .gst table{background:none;font-size:.9em}.gst th,.gst td{padding:2px 3px}
-  .gst h3{color:#000}.thanks{color:#000;font-size:1.1em}.foot{color:#000}hr{border-top-color:#000;margin:6px 0}` : ''}
-  ${paper === 'a4' ? '@page{margin:12mm}' : ''}`;
+  .gst h3{color:#000}.thanks{color:#000;font-size:1.1em}.foot{color:#000}hr{border-top-color:#000;margin:6px 0}`;
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} ${esc(bill.billNo)} · ${esc(shop.name)}</title><meta name="robots" content="noindex"><style>${css}</style></head><body>
