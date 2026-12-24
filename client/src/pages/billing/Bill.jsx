@@ -204,7 +204,7 @@ export default function Bill() {
 export function AddCustomer({ onClose, onSave }) {
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
-  const [optIn, setOptIn] = useState(true);
+  const [optIn, setOptIn] = useState(null); // null: not touched (new customers on, a saved one keeps their choice)
   const [err, setErr] = useState(null);
   const [saving, setSaving] = useState(false);
   const submit = async (e) => {
@@ -214,7 +214,7 @@ export function AddCustomer({ onClose, onSave }) {
     setSaving(true);
     setErr(null);
     try {
-      await onSave(wa, name.trim(), optIn);
+      await onSave(wa, name.trim(), optIn ?? undefined);
     } catch (x) {
       setErr(x.message || 'Could not save');
       setSaving(false);
@@ -227,7 +227,7 @@ export function AddCustomer({ onClose, onSave }) {
         <p className="qv-muted">The bill is saved on their page and WhatsApp opens to send it.</p>
         <input autoFocus value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="WhatsApp number" inputMode="tel" aria-label="WhatsApp number" />
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name (optional)" aria-label="Name" />
-        <label className="qv-check"><input type="checkbox" checked={optIn} onChange={(e) => setOptIn(e.target.checked)} /> Send offers on WhatsApp</label>
+        <label className="qv-check"><input type="checkbox" checked={optIn ?? true} onChange={(e) => setOptIn(e.target.checked)} /> Send offers on WhatsApp</label>
         {err && <div className="qv-error">{err}</div>}
         <button type="submit" className="btn wa qv-big" disabled={saving}>{saving ? 'Saving…' : <><WhatsAppIcon size={16} /> Save &amp; send bill</>}</button>
       </form>

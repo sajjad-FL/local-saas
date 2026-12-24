@@ -357,7 +357,7 @@ billingRoutes.post('/customers', wrap(async (req, res) => {
   const b = req.body ?? {};
   const phone = cleanPhone(b.phone);
   if (await InventoryCustomer.exists({ businessId: bizId(req), phone })) throw bad(409, 'A customer with this number already exists');
-  const customer = await upsertCustomer(req, { phone, name: cleanName(b.name), promoOptIn: b.promoOptIn === true });
+  const customer = await upsertCustomer(req, { phone, name: cleanName(b.name), promoOptIn: b.promoOptIn !== false });
   res.status(201).json({ customer: serializeCustomer(req, customer, await shopSettings(req)) });
 }));
 
