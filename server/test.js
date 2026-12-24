@@ -170,11 +170,29 @@ console.log('all checks passed');
     url: 'https://quivom.com/bill/abc',
   });
   assert.match(text, /\*Asha Stores\*/);
-  assert.match(text, /Bill 7 · 15 Dec 2026/);
-  assert.match(text, /Item 0 × 2 = ₹100/);
-  assert.match(text, /Discount −₹10/);
-  assert.match(text, /\*Total ₹115\.50\* \(UPI\)/);
+  assert.match(text, /Dear Ravi, thank you/);
+  assert.match(text, /Bill no\. +7\nDate +15 Dec 2026\nTime +12:00 pm/);
+  assert.match(text, /Item 0\n2 x 50\.00 +100\.00/);
+  assert.match(text, /Discount +-10\.00/);
+  assert.match(text, /TOTAL +₹115\.50\nPaid by +UPI```/);
+  assert.ok(text.split('```')[1].split('\n').every((l) => l.length <= 26)); // fits a phone's chat bubble
   assert.match(text, /https:\/\/quivom\.com\/bill\/abc/);
+
+  // The bill as a PDF file, linked in the message
+  const pdfText = billMessage({ shopName: 'Asha', bill: { number: 7, createdAt: new Date(), ...t, items: [], paymentMode: 'upi' }, url: 'https://q.com/api/bill/abc', pdfUrl: 'https://q.com/api/bill/abc.pdf' });
+  assert.match(pdfText, /Download PDF:\nhttps:\/\/q\.com\/api\/bill\/abc\.pdf$/);
+  const { billPdf, canMakeBillPdf } = await import('./src/addons/billPdf.js');
+  const pdfBill = { billNo: '2026-27/0015', soldAt: new Date(), customerName: 'Ravi 😀', items: Array.from({ length: 40 }, (_, i) => ({ name: `Item ${i}`, qty: 1, pricePaise: 5000, totalPaise: 5000, gstRate: 5 })), subtotalPaise: 200000, discountPaise: 1000, totalPaise: 199000, returnedPaise: 0, paidPaise: 199000, duePaise: 0, paymentMode: 'upi', paymentLabel: 'UPI' };
+  for (const kind of ['general', 'restaurant']) {
+    const shop = { kind, name: 'Asha', phone: '9876543210', gstin: '18ABCDE1234F1Z5' };
+    assert.ok(canMakeBillPdf(shop, pdfBill));
+    const chunks = [];
+    for await (const c of billPdf(shop, pdfBill)) chunks.push(c);
+    const file = Buffer.concat(chunks).toString('latin1');
+    assert.match(file, /^%PDF-/);
+    assert.equal(file.match(/\/Type \/Page\b/g).length, kind === 'restaurant' ? 1 : 3);
+  }
+  assert.equal(canMakeBillPdf({ name: 'आशा स्टोर्स' }, pdfBill), false);
 
   assert.match(promoMessage('Hi {name}, 20% off this week!', { name: 'Ravi Kumar', shopName: 'Asha' }), /^Hi Ravi, 20% off/);
   assert.match(promoMessage('Hi {name}!', { name: '', shopName: 'Asha' }), /^Hi there!/);
@@ -204,15 +222,15 @@ console.log('all checks passed');
   assert.equal(billDue({ paymentMode: 'cash', totalPaise: 50000 }), 0);
   assert.equal(billDue({ paymentMode: 'credit', totalPaise: 50000, paidPaise: 0, cancelledAt: new Date() }), 0);
 
-  const credit = billMessage({ shopName: 'Asha', bill: { billNo: '2026-27/0009', createdAt: new Date(), items: [{ name: 'Rice', qty: 2.5, unit: 'kg', totalPaise: 15000 }], subtotalPaise: 15000, discountPaise: 0, totalPaise: 15000, paymentMode: 'credit', paidPaise: 5000 } });
-  assert.match(credit, /Bill 2026-27\/0009/);
-  assert.match(credit, /Rice × 2\.5 kg = ₹150/);
-  assert.match(credit, /Paid ₹50\n\*To pay ₹100\*/);
+  const credit = billMessage({ shopName: 'Asha', bill: { billNo: '2026-27/0009', createdAt: new Date(), items: [{ name: 'Rice', qty: 2.5, unit: 'kg', pricePaise: 6000, totalPaise: 15000 }], subtotalPaise: 15000, discountPaise: 0, totalPaise: 15000, paymentMode: 'credit', paidPaise: 5000 } });
+  assert.match(credit, /Bill no\. +2026-27\/0009/);
+  assert.match(credit, /Rice\n2\.5 kg x 60\.00 +150\.00/);
+  assert.match(credit, /Paid +50\.00\nBALANCE DUE +₹100\.00/);
 
   // Long bills list the first items so the wa.me link stays short enough to open
-  const many = Array.from({ length: 60 }, (_, i) => ({ name: `Item number ${i}`, qty: 1, totalPaise: 100 }));
+  const many = Array.from({ length: 60 }, (_, i) => ({ name: `Item number ${i}`, qty: 1, pricePaise: 100, totalPaise: 100 }));
   const long = billMessage({ shopName: 'A', bill: { number: 1, createdAt: new Date(), items: many, subtotalPaise: 6000, discountPaise: 0, totalPaise: 6000, paymentMode: 'cash' }, url: 'https://x/bill/y' });
-  assert.match(long, /…and 40 more items \(see the link\)/);
+  assert.match(long, /\+ 50 more items/);
   assert.ok(encodeURIComponent(long).length < 2000);
 
   assert.equal(upiLink({ upiId: 'shop@okaxis', payee: 'Asha Stores', amountPaise: 41200, note: 'Bill 1' }), 'upi://pay?pa=shop%40okaxis&pn=Asha%20Stores&cu=INR&am=412.00&tn=Bill%201');

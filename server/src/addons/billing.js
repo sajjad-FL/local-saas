@@ -82,35 +82,59 @@ export function upiLink({ upiId, payee, amountPaise, note }) {
   return `upi://pay?${q.toString().replace(/\+/g, '%20')}`;
 }
 
-const MAX_MESSAGE_LINES = 25; // longer bills list the first items and point to the link
+// WhatsApp turns bill numbers and prices into links; inside ``` it leaves them alone, and columns line up.
+const ROW = 26; // letters that fit one line of a phone's chat bubble
+const plain = (s) => String(s ?? '').replace(/[`\s]+/g, ' ').trim();
+const two = (a, b) => (a.length + b.length < ROW ? a + ' '.repeat(ROW - a.length - b.length) + b : `${a}\n${b.padStart(ROW)}`);
+const amount = (paise) => (paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Breaks long names between words. */
+function wrap(text) {
+  const out = [''];
+  for (const w of plain(text).split(' ')) {
+    if (out[out.length - 1] && out[out.length - 1].length + w.length >= ROW) out.push(w);
+    else out[out.length - 1] += (out[out.length - 1] ? ' ' : '') + w;
+  }
+  return out;
+}
+
+const MAX_MESSAGE_LINES = 12; // longer bills list the first items and point to the link
 
 // The text WhatsApp opens with when the shop sends a bill.
-export function billMessage({ shopName, bill, url, timeZone }) {
+export function billMessage({ shopName, bill, url, pdfUrl, timeZone }) {
   const number = bill.billNo || bill.number;
   const items = bill.items || [];
-  const shown = items.length > MAX_MESSAGE_LINES ? items.slice(0, MAX_MESSAGE_LINES - 5) : items;
-  const lines = [
-    `*${shopName}*`,
-    `Bill ${number}${orderLabel(bill.orderType, bill.tableNo) ? ` · ${orderLabel(bill.orderType, bill.tableNo)}` : ''} · ${billDate(bill.soldAt || bill.createdAt, timeZone)}`,
-    '',
-    ...shown.map((l) => `${l.name}${l.detail ? ` (${l.detail})` : ''} × ${lineQtyLabel(l)} = ${rupees(l.totalPaise)}${l.batches?.length ? `\n   _${lineBatchLabel(l)}_` : ''}`),
+  const shown = items.length > MAX_MESSAGE_LINES ? items.slice(0, 10) : items;
+  const sold = new Date(bill.soldAt || bill.createdAt);
+  const zone = timeZone || 'Asia/Kolkata';
+  const order = orderLabel(bill.orderType, bill.tableNo);
+  const line = '-'.repeat(ROW);
+  const rows = [
+    two('Bill no.', String(number)),
+    two('Date', sold.toLocaleDateString('en-IN', { timeZone: zone, day: 'numeric', month: 'short', year: 'numeric' })),
+    two('Time', sold.toLocaleTimeString('en-IN', { timeZone: zone, hour: 'numeric', minute: '2-digit' })),
+    ...(order ? [two('Order', plain(order))] : []),
+    line,
+    ...shown.flatMap((l) => [
+      ...wrap(`${l.name}${l.detail ? ` (${l.detail})` : ''}`),
+      ...(l.batches?.length ? wrap(lineBatchLabel(l)) : []),
+      two(`${plain(lineQtyLabel(l).replace(' × ', ' '))} x ${amount(l.pricePaise)}`, amount(l.totalPaise)),
+    ]),
   ];
-  if (shown.length < items.length) lines.push(`…and ${items.length - shown.length} more items${url ? ' (see the link)' : ''}`);
-  lines.push('');
-  if (bill.discountPaise > 0) {
-    lines.push(`Subtotal ${rupees(bill.subtotalPaise)}`, `Discount −${rupees(bill.discountPaise)}`);
-  }
+  if (shown.length < items.length) rows.push(`+ ${items.length - shown.length} more items`);
+  rows.push(line);
+  if (bill.discountPaise > 0) rows.push(two('Subtotal', amount(bill.subtotalPaise)), two('Discount', `-${amount(bill.discountPaise)}`));
+  rows.push(two('TOTAL', `₹${amount(bill.totalPaise)}`));
+  if (bill.returnedPaise > 0) rows.push(two('Returned', `-${amount(bill.returnedPaise)}`));
   if (bill.paymentMode === 'credit') {
-    lines.push(`*Total ${rupees(bill.totalPaise)}*`);
-    if (bill.paidPaise > 0) lines.push(`Paid ${rupees(bill.paidPaise)}`);
     const due = billDue(bill);
-    if (due > 0) lines.push(`*To pay ${rupees(due)}*`);
+    if (bill.paidPaise > 0) rows.push(two('Paid', amount(bill.paidPaise)));
+    if (due > 0) rows.push(two('BALANCE DUE', `₹${amount(due)}`));
   } else {
-    lines.push(`*Total ${rupees(bill.totalPaise)}* (${paymentLabel(bill.paymentMode)})`);
+    rows.push(two('Paid by', paymentLabel(bill.paymentMode)));
   }
-  if (bill.returnedPaise > 0) lines.push(`Returned −${rupees(bill.returnedPaise)}`);
-  if (url) lines.push('', `View your bill: ${url}`);
-  lines.push('', `Thank you${bill.customerName ? `, ${bill.customerName}` : ''}! Visit again.`);
+  const lines = [`*${shopName}*`, `Dear ${plain(bill.customerName) || 'customer'}, thank you for your purchase.`, '', `\`\`\`${rows.join('\n')}\`\`\``];
+  if (url) lines.push('', shown.length < items.length ? 'See all items and your full bill:' : 'View your full bill:', url);
+  if (pdfUrl) lines.push('', 'Download PDF:', pdfUrl);
   return lines.join('\n');
 }
 
