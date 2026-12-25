@@ -17,10 +17,11 @@ import {
   InventoryShop, InventorySupplier, InventoryTombstone, ORDER_TYPES, PAID_MODES, PAYMENT_MODES, AccountDeletionRequest,
 } from './models.js';
 import {
-  billDate, billDue, billMessage, billNoFor, billTotals, fyLabel, normalizeWhatsApp, paymentLabel, prettyPhone,
+  billDate, billDue, billMessage, billOnAccount, billPaidLater, spreadBalance, billNoFor, billTotals, fyLabel, normalizeWhatsApp, paymentLabel, prettyPhone,
   lineBatchLabel, lineQtyLabel, promoMessage, qtyLabel, reminderMessage, rupees, startOfDay, upiLink, waLink,
 } from './billing.js';
 import { bad, escapeHtml as e, publicBase, wrap } from './common.js';
+import { adPhotos, adText, offerGoneHtml, offerHtml, readAd, serializeAd } from './offers.js';
 import { SHOP_KINDS, lineDetail, shopKindOf } from './shopKinds.js';
 import { gstBreakup, invoiceHtml, savedPaise } from './invoice.js';
 import { billPdf, canMakeBillPdf } from './billPdf.js';
@@ -39,6 +40,7 @@ const validId = (id) => mongoose.isValidObjectId(id);
 // Under /api so it reaches this server: on quivom.com only /api/* goes to the API, every other path
 // is the website (which also forwards old /bill/<token> links here).
 const billUrl = (req, bill) => `${publicBase(req)}/api/bill/${bill.shareToken}`;
+const offerUrl = (req, promotion) => `${publicBase(req)}/api/offer/${promotion.shareToken}`;
 const oid = (id) => new mongoose.Types.ObjectId(String(id));
 
 async function shopSettings(req) {
@@ -72,6 +74,26 @@ function serializeCustomer(req, c, settings) {
     out.reminderUrl = waLink(c.phone, reminderMessage({ shopName: req.business.name, name: c.name, balancePaise, upiId: settings.upiId }));
   }
   return out;
+}
+
+// What each customer still owes, bill by bill: Map(bill id -> paise). who: more of a customer filter.
+async function openDues(businessId, who = {}) {
+  const customers = await InventoryCustomer.find({ businessId, balancePaise: { $gt: 0 }, ...who }).select('balancePaise').lean();
+  if (!customers.length) return new Map();
+  const bills = await InventoryBill.find({ businessId, customerId: { $in: customers.map((c) => c._id) }, paymentMode: 'credit', cancelledAt: null })
+    .select('customerId paymentMode totalPaise paidPaise returns.refundMode returns.refundPaise').sort({ soldAt: -1, _id: -1 }).lean();
+  const byCustomer = new Map(customers.map((c) => [String(c._id), []]));
+  for (const b of bills) byCustomer.get(String(b.customerId)).push(b);
+  return new Map(customers.flatMap((c) => [...spreadBalance(c.balancePaise, byCustomer.get(String(c._id)))]));
+}
+
+/** Sets what is owed now on these bills (one or a list), so billDue counts payments taken later. */
+async function withDues(bills) {
+  const owing = [bills].flat().filter((b) => b.paymentMode === 'credit' && !b.cancelledAt);
+  if (!owing.length) return bills;
+  const dues = await openDues(owing[0].businessId, { _id: { $in: owing.map((b) => b.customerId).filter(Boolean) } });
+  for (const b of owing) b.$locals.duePaise = dues.get(String(b._id)) ?? 0;
+  return bills;
 }
 
 function serializeBill(req, b) {
@@ -112,6 +134,7 @@ function serializeBill(req, b) {
     paidPaise: b.paidPaise ?? b.totalPaise,
     paidMode: b.paidMode ?? null,
     duePaise: billDue(b),
+    paidLaterPaise: billPaidLater(b),
     returnedPaise: b.returnedPaise || 0,
     gst: gstBreakup(b),
     savedPaise: savedPaise(b),
@@ -143,6 +166,7 @@ const billListItem = (b) => ({
   discountPaise: b.discountPaise || 0,
   totalPaise: b.totalPaise,
   paymentMode: b.paymentMode,
+  paidPaise: b.paidPaise ?? b.totalPaise, // at the counter
   duePaise: billDue(b),
   returnedPaise: b.returnedPaise || 0,
   orderType: b.orderType ?? null,
@@ -373,7 +397,7 @@ billingRoutes.get('/customers/:id', wrap(async (req, res) => {
     shopSettings(req),
   ]);
   const ledger = [
-    ...bills.map((b) => ({ kind: 'bill', at: b.soldAt || b.createdAt, ...billListItem(b) })),
+    ...(await withDues(bills)).map((b) => ({ kind: 'bill', at: b.soldAt || b.createdAt, ...billListItem(b) })),
     ...payments.map((p) => ({ kind: 'payment', id: String(p._id), at: p.receivedAt, amountPaise: p.amountPaise, mode: p.mode, note: p.note ?? null })),
   ].sort((a, b) => new Date(b.at) - new Date(a.at));
   res.json({ customer: serializeCustomer(req, customer, settings), bills: bills.map(billListItem), ledger });
@@ -473,7 +497,7 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
   const clientId = cleanClientId(b.clientId);
   if (clientId) {
     const seen = await InventoryBill.findOne({ businessId: bizId(req), clientId });
-    if (seen) return res.json({ bill: serializeBill(req, seen), stockShort: [], duplicate: true });
+    if (seen) return res.json({ bill: serializeBill(req, await withDues(seen)), stockShort: [], duplicate: true });
   }
   if (!Array.isArray(b.items) || b.items.length === 0) throw bad(400, 'Add at least one item to the bill');
   if (b.items.length > MAX_LINES) throw bad(400, `A bill can have at most ${MAX_LINES} items`);
@@ -539,10 +563,10 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
   if (paymentMode === 'credit') {
     const settings = await shopSettings(req);
     if (shopKindOf(req.business) === 'restaurant') throw bad(400, 'Restaurants are paid on the spot: credit (pay later) is not available');
-    if (!settings.creditEnabled) throw bad(400, 'Credit (pay later) is off for this shop. Turn it on in Shop settings.');
-    if (!b.customer?.phone) throw bad(400, 'A credit bill needs the customer\'s WhatsApp number');
+    if (!settings.creditEnabled) throw bad(400, 'Udhaar (pay later) is off for this shop. Turn it on in Shop settings.');
+    if (!b.customer?.phone) throw bad(400, 'Udhaar needs the customer\'s WhatsApp number');
     paidPaise = b.paidRupees == null ? 0 : paise(b.paidRupees, 'amount paid');
-    if (paidPaise >= totals.totalPaise) throw bad(400, 'Paid in full: choose Cash, UPI or Card instead of Credit');
+    if (paidPaise >= totals.totalPaise) throw bad(400, 'Paid in full: choose Cash, UPI or Card instead of Udhaar');
     paidMode = b.paidMode && PAID_MODES.includes(b.paidMode) ? b.paidMode : 'cash';
   }
   const note = typeof b.note === 'string' ? b.note.trim().slice(0, 500) || undefined : undefined;
@@ -603,7 +627,7 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
     // The same offline bill arrived twice at once: return the one that was saved.
     if (err?.code === 11000 && clientId) {
       const seen = await InventoryBill.findOne({ businessId: bizId(req), clientId });
-      if (seen) return res.json({ bill: serializeBill(req, seen), stockShort: [], duplicate: true });
+      if (seen) return res.json({ bill: serializeBill(req, await withDues(seen)), stockShort: [], duplicate: true });
     }
     throw err;
   }
@@ -652,9 +676,10 @@ billingRoutes.post('/bills', wrap(async (req, res) => {
   if (customer) {
     await InventoryCustomer.updateOne(
       { _id: customer._id },
-      { $inc: { billCount: 1, totalSpentPaise: bill.totalPaise, balancePaise: billDue(bill) }, $max: { lastBillAt: soldAt } },
+      { $inc: { billCount: 1, totalSpentPaise: bill.totalPaise, balancePaise: billOnAccount(bill) }, $max: { lastBillAt: soldAt } },
     );
   }
+  await withDues(bill);
 
   res.status(201).json({ bill: serializeBill(req, bill), stockShort });
 }));
@@ -703,7 +728,9 @@ billingRoutes.get('/bills', wrap(async (req, res) => {
   const and = [{ businessId: bizId(req) }];
   const f = req.query.filter;
   if (f === 'today') and.push({ soldAt: { $gte: startOfDay(new Date(), tz(req)) } });
-  if (f === 'unpaid') and.push({ paymentMode: 'credit', cancelledAt: null });
+  // Bills with money still owed: for the list, and for the "Unpaid 3" count on the first page.
+  const dues = f === 'unpaid' || !cursor ? await openDues(bizId(req)) : null;
+  if (f === 'unpaid') and.push({ _id: { $in: [...dues.keys()].map(oid) } });
   if (f === 'returns') and.push({ returnedPaise: { $gt: 0 } });
   if (f === 'cancelled') and.push({ cancelledAt: { $ne: null } });
   if (PAYMENT_MODES.includes(req.query.mode)) and.push({ paymentMode: req.query.mode });
@@ -722,10 +749,9 @@ billingRoutes.get('/bills', wrap(async (req, res) => {
   }
   if (cursor) and.push({ $or: [{ soldAt: { $lt: cursor.at } }, { soldAt: cursor.at, _id: { $lt: cursor.id } }] });
 
-  let rows = await InventoryBill.find({ $and: and }).sort({ soldAt: -1, _id: -1 }).limit(limit + 1);
-  if (f === 'unpaid') rows = rows.filter((b) => billDue(b) > 0);
+  const rows = await InventoryBill.find({ $and: and }).sort({ soldAt: -1, _id: -1 }).limit(limit + 1);
   const hasMore = rows.length > limit;
-  const page = hasMore ? rows.slice(0, limit) : rows;
+  const page = await withDues(hasMore ? rows.slice(0, limit) : rows);
 
   // Today's sales on the first page, for the header of the bill list.
   let today;
@@ -743,39 +769,22 @@ billingRoutes.get('/bills', wrap(async (req, res) => {
       totalPaise: byMode.reduce((n, m) => n + m.totalPaise, 0),
       byMode: Object.fromEntries(byMode.map((m) => [m._id || 'other', m.totalPaise])),
     };
-    // How many bills still have money owed (same rule as billDue), for the "Unpaid 3" filter.
-    const [due] = await InventoryBill.aggregate([
-      { $match: { businessId: bizId(req), paymentMode: 'credit', cancelledAt: null } },
-      {
-        $project: {
-          due: {
-            $subtract: [
-              { $subtract: ['$totalPaise', { $ifNull: ['$paidPaise', 0] }] },
-              {
-                $reduce: {
-                  input: { $ifNull: ['$returns', []] },
-                  initialValue: 0,
-                  in: { $add: ['$$value', { $cond: [{ $eq: ['$$this.refundMode', 'credit'] }, '$$this.refundPaise', 0] }] },
-                },
-              },
-            ],
-          },
-        },
-      },
-      { $match: { due: { $gt: 0 } } },
-      { $count: 'n' },
-    ]);
-    unpaidCount = due?.n ?? 0;
+    unpaidCount = dues.size;
   }
   res.json({ items: page.map(billListItem), nextCursor: hasMore ? encodeCursor(page[page.length - 1]) : null, today, unpaidCount, summary });
 }));
+
+// Two phones changing one bill at the same moment: the second is refused, or the customer's balance
+// would count the bill twice. Every change to a bill's money or customer raises its version (__v).
+const billChanged = () => bad(409, 'This bill was changed on another phone just now. Open it again and check.');
+const sameVersion = (bill) => ({ _id: bill._id, cancelledAt: null, __v: bill.__v ?? null });
 
 const findBill = (req) => (validId(req.params.id) ? InventoryBill.findOne({ _id: req.params.id, businessId: bizId(req) }) : null);
 
 billingRoutes.get('/bills/:id', wrap(async (req, res) => {
   const bill = await findBill(req);
   if (!bill) return res.status(404).json({ error: 'Bill not found' });
-  res.json({ bill: serializeBill(req, bill) });
+  res.json({ bill: serializeBill(req, await withDues(bill)) });
 }));
 
 // The app opened WhatsApp with the bill; remember when.
@@ -784,7 +793,7 @@ billingRoutes.post('/bills/:id/sent', wrap(async (req, res) => {
   if (!bill) return res.status(404).json({ error: 'Bill not found' });
   bill.sentAt = new Date();
   await bill.save();
-  res.json({ bill: serializeBill(req, bill) });
+  res.json({ bill: serializeBill(req, await withDues(bill)) });
 }));
 
 // Add or change the customer on a bill (e.g. they gave their number after paying).
@@ -799,8 +808,14 @@ billingRoutes.post('/bills/:id/customer', wrap(async (req, res) => {
     promoOptIn: typeof b.promoOptIn === 'boolean' ? b.promoOptIn : undefined,
   });
   if (String(bill.customerId) !== String(customer._id)) {
+    const moved = await InventoryBill.updateOne(sameVersion(bill), { $set: { customerId: customer._id }, $inc: { __v: 1 } });
+    if (!moved.modifiedCount) {
+      const now = await findBill(req);
+      if (String(now?.customerId) === String(customer._id)) return res.json({ bill: serializeBill(req, await withDues(now)) }); // tapped twice
+      throw billChanged();
+    }
     const net = bill.totalPaise - (bill.returnedPaise || 0);
-    const due = billDue(bill);
+    const due = billOnAccount(bill);
     if (bill.customerId) {
       await InventoryCustomer.updateOne({ _id: bill.customerId }, { $inc: { billCount: -1, totalSpentPaise: -net, balancePaise: -due } });
     }
@@ -813,7 +828,7 @@ billingRoutes.post('/bills/:id/customer', wrap(async (req, res) => {
   bill.customerName = customer.name;
   bill.customerPhone = customer.phone;
   await bill.save();
-  res.json({ bill: serializeBill(req, bill) });
+  res.json({ bill: serializeBill(req, await withDues(bill)) });
 }));
 
 // Units of a bill line going back into stock (a return or a cancelled bill). Medicines go back
@@ -875,13 +890,18 @@ billingRoutes.post('/bills/:id/return', wrap(async (req, res) => {
   }
   let refundPaise = picked.reduce((s, p) => s + p.amountPaise, 0);
   refundPaise = Math.min(refundPaise, bill.totalPaise - (bill.returnedPaise || 0));
-  if (refundMode === 'credit') refundPaise = Math.min(refundPaise, billDue(bill) || refundPaise);
+  // Off the account: more than they owe becomes their advance, so nothing they returned is lost.
 
   for (const p of picked) bill.items[p.index].returnedQty = roundQty((p.line.returnedQty || 0) + p.qty);
   bill.markModified('items');
   bill.returns.push({ items: picked.map((p) => ({ line: p.index, qty: p.qty, amountPaise: p.amountPaise, ...(p.damaged ? { damaged: true } : {}) })), refundPaise, refundMode, by: req.userId });
   bill.returnedPaise = (bill.returnedPaise || 0) + refundPaise;
-  await bill.save();
+  try {
+    await bill.save(); // changes items, so mongoose checks the version
+  } catch (err) {
+    if (err?.name === 'VersionError') throw billChanged();
+    throw err;
+  }
 
   const moves = [];
   let batchesChanged = false;
@@ -919,20 +939,23 @@ billingRoutes.post('/bills/:id/return', wrap(async (req, res) => {
       { $inc: { totalSpentPaise: -refundPaise, ...(refundMode === 'credit' ? { balancePaise: -refundPaise } : {}) } },
     );
   }
-  res.json({ bill: serializeBill(req, bill), refundPaise });
+  res.json({ bill: serializeBill(req, await withDues(bill)), refundPaise });
 }));
 
 // Cancel a bill: it keeps its number, its catalog items go back into stock.
 billingRoutes.post('/bills/:id/cancel', wrap(async (req, res) => {
   const before = await findBill(req);
   if (!before) return res.status(404).json({ error: 'Bill not found' });
-  const due = billDue(before); // what was still owed on it, before it stops counting
+  const due = billOnAccount(before); // what it put on the account; anything already paid towards it becomes their advance
   const bill = await InventoryBill.findOneAndUpdate(
-    { _id: before._id, cancelledAt: null },
-    { $set: { cancelledAt: new Date() } },
+    sameVersion(before),
+    { $set: { cancelledAt: new Date() }, $inc: { __v: 1 } },
     { new: true },
   );
-  if (!bill) return res.status(400).json({ error: 'This bill is already cancelled' });
+  if (!bill) {
+    if ((await findBill(req))?.cancelledAt) throw bad(400, 'This bill is already cancelled');
+    throw billChanged();
+  }
   const moves = [];
   for (const [idx, line] of bill.items.entries()) {
     const back = stockUnits(line, roundQty(line.qty - (line.returnedQty || 0)));
@@ -951,7 +974,7 @@ billingRoutes.post('/bills/:id/cancel', wrap(async (req, res) => {
       { $inc: { billCount: -1, totalSpentPaise: -(bill.totalPaise - (bill.returnedPaise || 0)), balancePaise: -due } },
     );
   }
-  res.json({ bill: serializeBill(req, bill) });
+  res.json({ bill: serializeBill(req, await withDues(bill)) });
 }));
 
 // ---------------------------------------------------------------- dashboard and reports
@@ -1061,7 +1084,7 @@ billingRoutes.get('/dashboard', wrap(async (req, res) => {
       ? { expired: expiring.find((x) => x._id === true)?.count ?? 0, soon: expiring.find((x) => x._id === false)?.count ?? 0 }
       : null,
     lowStock: { count: lowCount, items: low.map(serializeListItem) },
-    recentBills: recent.map(billListItem),
+    recentBills: (await withDues(recent)).map(billListItem),
   });
 }));
 
@@ -1159,6 +1182,7 @@ billingRoutes.get('/reports/bills.csv', wrap(async (req, res) => {
   const { from, to, zone } = parseRange(req);
   const bills = await InventoryBill.find({ businessId: bizId(req), soldAt: { $gte: from, $lt: to } }).sort({ soldAt: 1 }).limit(MAX_CSV_BILLS + 1);
   if (bills.length > MAX_CSV_BILLS) throw bad(400, 'That is more than 50,000 bills. Pick a shorter period for the Excel file.');
+  await withDues(bills);
   const date = (d) => new Date(d).toLocaleString('en-IN', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' });
   let rows;
   if (req.query.items === '1') {
@@ -1222,15 +1246,18 @@ billingRoutes.get('/sync', wrap(async (req, res) => {
 
 // ---------------------------------------------------------------- WhatsApp offers
 
-const recipient = (req, c, message) => ({
+/** The advertised product's lines in the message; undefined for an offer without a product. */
+const promoProduct = (req, p) => (p.ad ? adText(p.ad, offerUrl(req, p), tz(req)) : undefined);
+
+const recipient = (req, c, message, product) => ({
   customerId: String(c._id),
   name: c.name ?? null,
   phone: c.phone,
   phoneDisplay: prettyPhone(c.phone),
-  whatsappUrl: waLink(c.phone, promoMessage(message, { name: c.name, shopName: req.business.name })),
+  whatsappUrl: waLink(c.phone, promoMessage(message, { name: c.name, shopName: req.business.name, product })),
 });
 
-function serializePromotion(p) {
+function serializePromotion(req, p) {
   return {
     id: String(p._id),
     message: p.message,
@@ -1238,6 +1265,7 @@ function serializePromotion(p) {
     audienceCount: p.audienceCount,
     sentCount: p.sentTo.length,
     createdAt: p.createdAt,
+    product: serializeAd(p.ad, p.ad && offerUrl(req, p)),
   };
 }
 
@@ -1267,24 +1295,30 @@ billingRoutes.get('/promotions', wrap(async (req, res) => {
     audienceIds(req, 'inactive30'),
     audienceIds(req, 'top'),
   ]);
-  res.json({ items: rows.map(serializePromotion), audience: all.length, audiences: { all: all.length, inactive30: inactive30.length, top: top.length } });
+  res.json({ items: rows.map((p) => serializePromotion(req, p)), audience: all.length, audiences: { all: all.length, inactive30: inactive30.length, top: top.length } });
 }));
 
-// Body: { message, audience?: all | inactive30 | top }.
+// Body: { message, audience?: all | inactive30 | top, product?: { productId, offerPriceRupees?, details?, validTill?, photos? } }.
 billingRoutes.post('/promotions', wrap(async (req, res) => {
   const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
   if (!message) throw bad(400, 'Write the offer message');
   if (message.length > 1000) throw bad(400, 'Message is too long (max 1000 characters)');
   const audience = req.body?.audience ?? 'all';
   if (!AUDIENCES.includes(audience)) throw bad(400, `audience must be one of ${AUDIENCES.join(', ')}`);
+  const wanted = req.body?.product;
+  const found = wanted && typeof wanted === 'object' ? await readAd(wanted, { businessId: bizId(req), timeZone: tz(req) }) : null;
   const ids = await audienceIds(req, audience);
   if (!ids.length) {
     throw bad(400, audience === 'all'
       ? 'No customer has agreed to get offers yet. Ask them at billing and tick "Send offers on WhatsApp".'
       : 'No customer who agreed to offers fits this group yet.');
   }
-  const promotion = await InventoryPromotion.create({ businessId: bizId(req), createdBy: req.userId, message, audience, audienceIds: ids, audienceCount: ids.length });
-  res.status(201).json({ promotion: serializePromotion(promotion) });
+  const ad = found && { ...found.ad, photos: await adPhotos(found.photos, bizId(req)) };
+  const promotion = await InventoryPromotion.create({
+    businessId: bizId(req), createdBy: req.userId, message, audience, audienceIds: ids, audienceCount: ids.length,
+    ...(ad ? { ad, shareToken: crypto.randomBytes(12).toString('base64url') } : {}),
+  });
+  res.status(201).json({ promotion: serializePromotion(req, promotion) });
 }));
 
 const findPromotion = (req) => (validId(req.params.id) ? InventoryPromotion.findOne({ _id: req.params.id, businessId: bizId(req) }) : null);
@@ -1296,12 +1330,13 @@ billingRoutes.get('/promotions/:id', wrap(async (req, res) => {
   const sent = new Set(promotion.sentTo.map(String));
   const scope = promotion.audienceIds?.length ? { _id: { $in: promotion.audienceIds } } : {};
   const customers = await InventoryCustomer.find({ businessId: bizId(req), promoOptIn: true, ...scope }).sort({ name: 1 }).limit(5000);
+  const product = promoProduct(req, promotion);
   const recipients = customers
-    .map((c) => ({ ...recipient(req, c, promotion.message), sent: sent.has(String(c._id)) }))
+    .map((c) => ({ ...recipient(req, c, promotion.message, product), sent: sent.has(String(c._id)) }))
     .sort((a, b) => Number(a.sent) - Number(b.sent));
   res.json({
-    promotion: serializePromotion(promotion),
-    preview: promoMessage(promotion.message, { name: 'Ravi', shopName: req.business.name }),
+    promotion: serializePromotion(req, promotion),
+    preview: promoMessage(promotion.message, { name: 'Ravi', shopName: req.business.name, product }),
     recipients,
   });
 }));
@@ -1319,7 +1354,7 @@ billingRoutes.post('/promotions/:id/sent', wrap(async (req, res) => {
   if (!promotion) return res.status(404).json({ error: 'Offer not found' });
   customer.lastPromoAt = new Date();
   await customer.save();
-  res.json({ promotion: serializePromotion(promotion) });
+  res.json({ promotion: serializePromotion(req, promotion) });
 }));
 
 // ---------------------------------------------------------------- account deletion request
@@ -1368,7 +1403,7 @@ async function sharedBill(token) {
   const biz = bill && await Business.findById(bill.businessId);
   if (!bill || !biz || biz.status === 'suspended' || !biz.addons?.shopInventory) return null;
   const settings = await InventoryShop.findOne({ businessId: biz._id }).lean() || {};
-  const due = billDue(bill);
+  const due = billDue(await withDues(bill));
   const number = String(bill.billNo || bill.number);
   const upi = due > 0 ? upiLink({ upiId: settings.upiId, payee: biz.name, amountPaise: due, note: `Bill ${number}` }) : null;
   const by = !bill.cashierName && bill.createdBy ? await User.findById(bill.createdBy).select('name').lean() : null;
@@ -1410,7 +1445,7 @@ async function sharedBill(token) {
       discountPaise: bill.discountPaise,
       totalPaise: bill.totalPaise,
       returnedPaise: bill.returnedPaise || 0,
-      paidPaise: bill.paidPaise ?? bill.totalPaise,
+      paidPaise: (bill.paidPaise ?? bill.totalPaise) + billPaidLater(bill),
       duePaise: due,
       paymentMode: bill.paymentMode,
       paymentLabel: paymentLabel(bill.paymentMode),
@@ -1440,6 +1475,21 @@ billPages.get(['/bill/:token', '/api/bill/:token'], wrap(async (req, res) => {
   res.type('html').send(invoiceHtml(...found));
 }));
 
+// A product ad from a WhatsApp offer (see offers.js). Shows only what the shop put in the ad.
+billPages.get(['/offer/:token', '/api/offer/:token'], wrap(async (req, res) => {
+  const token = String(req.params.token);
+  const promotion = /^[\w-]{10,40}$/.test(token) ? await InventoryPromotion.findOne({ shareToken: token }).lean() : null;
+  const biz = promotion?.ad && await Business.findById(promotion.businessId);
+  res.set('Cache-Control', 'no-store');
+  if (!biz || biz.status === 'suspended' || !biz.addons?.shopInventory) return res.status(404).type('html').send(offerGoneHtml());
+  const settings = await InventoryShop.findOne({ businessId: biz._id }).lean() || {};
+  res.type('html').send(offerHtml(promotion.ad, {
+    name: biz.name,
+    address: settings.address || biz.storePage?.address,
+    phone: settings.phone || biz.storePage?.whatsapp || biz.storePage?.phone,
+  }, { url: offerUrl(req, promotion), timeZone: biz.timezone || 'Asia/Kolkata' }));
+}));
+
 // The Play Store needs a privacy policy and a way to ask for deletion, both at a public URL.
 billPages.get(['/qevion/privacy', '/api/qevion/privacy'], (req, res) => {
   res.set('Cache-Control', 'public, max-age=3600').type('html').send(page('QEVION privacy policy', `<div class="slip">
@@ -1454,7 +1504,7 @@ billPages.get(['/qevion/privacy', '/api/qevion/privacy'], (req, res) => {
 <h2>How it is used</h2>
 <p>Only to run the app for your shop: billing, stock, reports and the WhatsApp messages you choose to send. We do not sell data or show ads. Bills and offers go out from your own WhatsApp, only when you press send.</p>
 <h2>Your customers</h2>
-<p>A customer's number is saved when you bill them. Offers go only to customers who agreed, and every offer says how to stop them. When they ask, turn offers off on their page or delete them.</p>
+<p>A customer's number is saved when you bill them. Offers go only to customers who agreed. When a customer asks to stop them, turn offers off on their page or delete them.</p>
 <h2>Where it is stored</h2>
 <p>On Quivom's servers in a managed database, over encrypted connections. A copy is kept on your phone so billing works without internet.</p>
 <h2>Deleting your data</h2>

@@ -203,7 +203,7 @@ console.log('all checks passed');
   assert.deepEqual(startOfDay(new Date('2026-12-15T10:00:00Z'), 'UTC'), new Date('2026-12-15T00:00:00Z'));
 
   // Financial year and bill numbers: April starts a new year, 31 Mar 23:00 IST is still the old one
-  const { fyLabel, billNoFor, billDue, upiLink, qtyLabel, reminderMessage } = await import('./src/addons/billing.js');
+  const { fyLabel, billNoFor, billDue, billOnAccount, billPaidLater, spreadBalance, upiLink, qtyLabel, reminderMessage } = await import('./src/addons/billing.js');
   assert.equal(fyLabel(new Date('2026-12-15T06:00:00Z')), '2026-27');
   assert.equal(fyLabel(new Date('2027-03-31T17:00:00Z')), '2026-27');
   assert.equal(fyLabel(new Date('2027-03-31T19:00:00Z')), '2027-28'); // 1 Apr 00:30 IST
@@ -221,6 +221,18 @@ console.log('all checks passed');
   assert.equal(billDue({ paymentMode: 'credit', totalPaise: 50000, paidPaise: 10000, returns: [{ refundMode: 'credit', refundPaise: 5000 }, { refundMode: 'cash', refundPaise: 999 }] }), 35000);
   assert.equal(billDue({ paymentMode: 'cash', totalPaise: 50000 }), 0);
   assert.equal(billDue({ paymentMode: 'credit', totalPaise: 50000, paidPaise: 0, cancelledAt: new Date() }), 0);
+  // Rs 1,000 of goods, Rs 700 paid now: Rs 300 stays on the account until it is paid
+  const udhaar = { _id: 'b1', paymentMode: 'credit', totalPaise: 100000, paidPaise: 70000, returns: [] };
+  assert.equal(billOnAccount(udhaar), 30000);
+  assert.deepEqual([...spreadBalance(30000, [udhaar])], [['b1', 30000]]);
+  assert.deepEqual([...spreadBalance(0, [udhaar])], []); // paid later: nothing due on the bill
+  assert.deepEqual([...spreadBalance(-5000, [udhaar])], []); // an advance
+  // Two bills, Rs 350 of Rs 500 paid: the older one is cleared first
+  assert.deepEqual([...spreadBalance(15000, [{ ...udhaar, _id: 'new', paidPaise: 80000 }, { ...udhaar, _id: 'old' }])], [['new', 15000]]);
+  assert.equal(billPaidLater({ ...udhaar, $locals: { duePaise: 10000 } }), 20000);
+  // More came back than was owed: the rest is their advance
+  assert.equal(billOnAccount({ ...udhaar, returns: [{ refundMode: 'credit', refundPaise: 50000 }] }), -20000);
+  assert.equal(billOnAccount({ paymentMode: 'cash', totalPaise: 100000, returns: [{ refundMode: 'credit', refundPaise: 5000 }] }), -5000);
 
   const credit = billMessage({ shopName: 'Asha', bill: { billNo: '2026-27/0009', createdAt: new Date(), items: [{ name: 'Rice', qty: 2.5, unit: 'kg', pricePaise: 6000, totalPaise: 15000 }], subtotalPaise: 15000, discountPaise: 0, totalPaise: 15000, paymentMode: 'credit', paidPaise: 5000 } });
   assert.match(credit, /Bill no\. +2026-27\/0009/);
@@ -241,3 +253,34 @@ console.log('all checks passed');
   assert.match(nudge, /Pay by UPI to shop@okaxis/);
 }
 console.log('billing helpers ok');
+
+// Product ads in WhatsApp offers: the message lines and the public page
+{
+  const { adText, endOfDay, offerHtml } = await import('./src/addons/offers.js');
+  const { promoMessage } = await import('./src/addons/billing.js');
+  const url = 'https://quivom.com/api/offer/abc';
+  const end = endOfDay('2026-12-27', 'Asia/Kolkata');
+  assert.equal(end.toISOString(), '2026-12-27T18:29:59.999Z'); // midnight in India
+  assert.equal(endOfDay('2026-02-30', 'Asia/Kolkata'), null);
+  assert.equal(endOfDay('27-12-2026', 'Asia/Kolkata'), null);
+
+  const ad = { name: 'Ginger *Garlic* Paste', unit: 'pcs', pricePaise: 5000, offerPricePaise: 4000, details: 'Fresh, 200 g', endsAt: end, photos: ['https://p.example/a.jpg'] };
+  const text = promoMessage('Hi {name}!', { name: 'Ravi Kumar', shopName: 'Asha', product: adText(ad, url, 'Asia/Kolkata') });
+  assert.equal(text, `Hi Ravi!\n\n*Ginger Garlic Paste*\n₹40 (was ₹50)\nFresh, 200 g\nOffer till 27 Dec 2026\nSee it here: ${url}\n\n— Asha`);
+  assert.equal(promoMessage('Hi', { shopName: 'Asha' }), 'Hi\n\n— Asha'); // without a product: as before
+  assert.match(adText({ name: 'Rice', unit: 'kg', pricePaise: 11000 }, url), /^\*Rice\*\n₹110 per kg\nSee it here/);
+
+  const shop = { name: 'Asha', address: '12 Market Road', phone: '95234 53222 / 95234 52888' };
+  const live = offerHtml(ad, shop, { url, timeZone: 'Asia/Kolkata', now: new Date('2026-12-27T10:00:00Z') });
+  assert.match(live, /og:image" content="https:\/\/p\.example\/a\.jpg"/);
+  assert.match(live, /og:title" content="Ginger \*Garlic\* Paste: ₹40"/);
+  assert.match(live, /wa\.me\/919523453222\?/);
+  assert.doesNotMatch(live, /<figure>/); // one photo: no gallery
+  const many = offerHtml({ ...ad, photos: ['https://p.example/a.jpg', 'https://p.example/b.jpg'] }, shop, { url });
+  assert.equal(many.match(/<figure>/g).length, 2);
+  assert.equal(many.match(/og:image"/g).length, 1); // the main photo is WhatsApp's card
+  const over = offerHtml(ad, shop, { url, timeZone: 'Asia/Kolkata', now: new Date('2026-12-28T10:00:00Z') });
+  assert.match(over, /This offer has ended/);
+  assert.doesNotMatch(over, /₹/); // the old price is not promised any more
+  assert.doesNotMatch(offerHtml({ ...ad, name: '<script>x</script>' }, shop, { url }), /<script>/);
+}

@@ -131,5 +131,7 @@ export function Empty({ title, children, action }) {
 /** Only owners and managers (access level 2+) may change stock, prices and settings. */
 /** Restaurants are paid on the spot: no customer dues, credit, payments or reminders. */
 export const takesDues = (biz) => biz?.shopKind !== 'restaurant';
+/** Udhaar is switched on, or an old balance is still open (it must stay visible to be collected). */
+export const showsDues = (biz, settings, open) => takesDues(biz) && (!!settings?.creditEnabled || !!open);
 
 export const canManage = (settings) => (settings?.access?.level ?? 0) >= 2;

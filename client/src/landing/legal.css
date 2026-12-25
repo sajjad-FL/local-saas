@@ -1,0 +1,15 @@
+/* Privacy, terms and account deletion (pages/Legal.jsx), on top of landing.css. */
+.qv-legal > * { max-width: 760px; margin-inline: auto; padding-inline: 20px; }
+.qv-legal-head { padding-block: 22px; }
+.qv-legal-head a { display: inline-flex; }
+.qv-root.qv-legal main { max-width: 760px; margin-inline: auto; padding: 20px 20px 48px; }
+.qv-legal h1 { font-family: var(--qv-display); font-weight: 800; font-size: clamp(30px, 5vw, 40px); letter-spacing: -0.02em; }
+.qv-legal .qv-legal-date { margin: 6px 0 18px; font-size: 14.5px; color: var(--ink-2); }
+.qv-legal h2 { margin-top: 30px; font-size: 19px; }
+.qv-legal main :is(section p, section ul) { margin-top: 8px; }
+.qv-legal main ul { padding-left: 22px; list-style: disc; }
+.qv-legal main li + li { margin-top: 6px; }
+.qv-legal main a { color: var(--brand); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.qv-legal-foot { display: flex; flex-wrap: wrap; gap: 4px 22px; padding-block: 20px 32px; border-top: 1px solid var(--line); font-size: 15px; }
+.qv-legal-foot a { padding: 8px 0; color: var(--ink-2); font-weight: 600; }
+.qv-legal-foot a:is(:hover, [aria-current]) { color: var(--brand); }

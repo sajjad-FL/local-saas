@@ -72,8 +72,8 @@ export function billTotals(lines, discountPaise = 0) {
   return { lineTotals: totals, subtotalPaise, discountPaise: discount, totalPaise: subtotalPaise - discount };
 }
 
-export const MODE_LABEL = { cash: 'Cash', upi: 'UPI', card: 'Card', other: 'Other', credit: 'Credit' };
-export const paymentLabel = (m) => (m === 'credit' ? 'Credit (pay later)' : MODE_LABEL[m] ?? m);
+export const MODE_LABEL = { cash: 'Cash', upi: 'UPI', card: 'Card', other: 'Other', credit: 'Udhaar' };
+export const paymentLabel = (m) => (m === 'credit' ? 'Udhaar (pay later)' : MODE_LABEL[m] ?? m);
 
 // ---------- phone numbers and links ----------
 
@@ -352,7 +352,7 @@ export function receiptHtml(bill, settings, mode = 'print') {
     discountPaise: bill.discountPaise,
     totalPaise: bill.totalPaise,
     returnedPaise: bill.returnedPaise,
-    paidPaise: bill.paidPaise,
+    paidPaise: bill.paidPaise + (bill.paidLaterPaise ?? 0),
     duePaise: bill.duePaise,
     paymentMode: bill.paymentMode,
     paymentLabel: paymentLabel(bill.paymentMode),

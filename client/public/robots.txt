@@ -4,5 +4,7 @@ Allow: /
 Disallow: /s/
 Disallow: /c/
 Disallow: /api/
+# Product offer links: chat apps read these pages to show the photo and price (they are noindex)
+Allow: /api/offer/
 
 Sitemap: https://quivom.com/sitemap.xml

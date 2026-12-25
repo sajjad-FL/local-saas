@@ -45,6 +45,8 @@ import { Logo, TYPES, TYPE_ART } from './brand.jsx';
 const Landing = lazy(() => import('./pages/Landing.jsx'));
 const CityLanding = lazy(() => import('./pages/CityLanding.jsx'));
 import { cityFromPath } from './landing/cities.js';
+const Legal = lazy(() => import('./pages/Legal.jsx'));
+const LEGAL_PATH = /^\/(privacy|terms|delete-account)\/?$/; // the pages in landing/legal.js
 // pages load on demand so a member opening a statement link doesn't download the whole dashboard
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
 const Members = lazy(() => import('./pages/Members.jsx'));
@@ -141,6 +143,9 @@ export default function App() {
     );
   }
 
+  // privacy, terms and account deletion: the app stores link to these, so no login
+  if (LEGAL_PATH.test(pathname)) return <Suspense fallback={<Loader page />}><Legal /></Suspense>;
+
   // signed out: the landing page, then log in or sign up
   if (!token) {
     const onLogin = (t) => { localStorage.setItem('token', t); setToken(t); };
@@ -202,6 +207,13 @@ function Shell({ onLogout }) {
     enabled: !!currentBizId && biz?.status !== 'suspended',
   });
 
+  // the shop's own settings (same cache as useShopSettings): is udhaar (pay later) on?
+  const { data: shopSettings } = useQuery({
+    queryKey: ['qv-settings', currentBizId],
+    queryFn: () => api(`/businesses/${currentBizId}/inventory/settings`).then((r) => r.settings),
+    enabled: !!currentBizId && biz?.status !== 'suspended' && !!biz?.addons?.shopInventory,
+  });
+
   useEffect(() => { window.scrollTo(0, 0); }, [location.pathname]);
 
   // signed in with a temporary password (accounts are made by the admin): set your own first
@@ -229,8 +241,9 @@ function Shell({ onLogout }) {
   const billingOn = !!biz.addons?.shopInventory;
   // Only a billing counter: it opens on New sale, with no dashboard, plan customers, enquiries or old Sales page in the menu.
   const billingShop = isBillingShop(biz);
-  // Restaurants have no customer dues, so their customers page is just "Customers".
-  const allShopMenu = biz.shopKind === 'restaurant' ? SHOP_MENU.map((m) => (m.to === '/billing/customers' ? { ...m, label: 'Customers', icon: UsersIcon } : m)) : SHOP_MENU;
+  // Without udhaar (restaurants never have it) there are no dues: the page is just "Customers".
+  const customersLabel = biz.shopKind !== 'restaurant' && shopSettings?.creditEnabled ? 'Customers & dues' : 'Customers';
+  const allShopMenu = customersLabel === 'Customers' ? SHOP_MENU.map((m) => (m.to === '/billing/customers' ? { ...m, label: 'Customers', icon: UsersIcon } : m)) : SHOP_MENU;
   // A billing shop doesn't send offers. A restaurant has no dues to collect or suppliers to pay;
   // other shops still need those two pages for credit.
   const hiddenShopPages = [billingShop && '/billing/offers', ...(billingShop && biz.shopKind === 'restaurant' ? ['/billing/customers', '/billing/suppliers'] : [])];
@@ -251,7 +264,7 @@ function Shell({ onLogout }) {
     if (path.startsWith('/billing/new')) return 'New sale';
     if (path === '/billing/stock/new') return `Stock / Add ${shopProfile(biz.shopKind).item}`;
     if (path.startsWith('/billing/stock')) return 'Stock';
-    if (path.startsWith('/billing/customers')) return biz.shopKind === 'restaurant' ? 'Customers' : 'Customers & dues';
+    if (path.startsWith('/billing/customers')) return customersLabel;
     if (path.startsWith('/billing/suppliers')) return 'Suppliers';
     if (path.startsWith('/billing/reports')) return 'Shop reports';
     if (path.startsWith('/billing/offers')) return 'Offers';

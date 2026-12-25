@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
 import { toast } from '../../toast.jsx';
 import { confirmAction } from '../../confirm.jsx';
 import { Loader, WhatsAppIcon, EditIcon, TrashIcon, RupeeIcon } from '../../ui.jsx';
 import { shopApi, formatRupees, formatWhen, MODE_LABEL, normalizeWhatsApp, parseRupeesInput, newClientId } from '../../billing/lib.js';
-import { useShopSettings, PageHead, Modal, Field, Seg, Stat, canManage, takesDues } from '../../billing/parts.jsx';
+import { useShopSettings, PageHead, Modal, Field, Seg, Stat, canManage, showsDues } from '../../billing/parts.jsx';
 import '../../billing/billing.css';
 
 const MODES = ['cash', 'upi', 'card', 'other'].map((k) => ({ key: k, label: MODE_LABEL[k] }));
@@ -14,23 +14,27 @@ const MODES = ['cash', 'upi', 'card', 'other'].map((k) => ({ key: k, label: MODE
 /** One customer: what they owe, their bills and payments; take a payment, remind on WhatsApp. */
 export default function Customer() {
   const biz = useBiz();
-  const dues = takesDues(biz);
   const { id } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: settings } = useShopSettings(biz._id);
   const { data, error } = useQuery({ queryKey: ['qv-customer', biz._id, id], queryFn: () => shopApi(biz._id, `/customers/${id}`) });
-  const [modal, setModal] = useState(null); // 'pay' | 'edit'
+  // ?pay=1: opened from a bill to take its payment
+  const [params, setParams] = useSearchParams();
+  const [modal, setModal] = useState(params.get('pay') ? 'pay' : null); // 'pay' | 'edit'
+  const closeModal = () => { setModal(null); if (params.get('pay')) setParams({}, { replace: true }); };
 
   if (error) return <div className="qv-empty card"><h2>Could not open this customer</h2><p>{error.message}</p><Link className="btn" to="/billing/customers">Customers</Link></div>;
   if (!data || !settings) return <Loader label="Opening" />;
   const { customer: c, ledger } = data;
   const manage = canManage(settings);
+  const dues = showsDues(biz, settings, c.balancePaise !== 0);
   const owner = (settings.access?.level ?? 0) >= 3;
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['qv-customer', biz._id, id] });
     queryClient.invalidateQueries({ queryKey: ['qv-customers', biz._id] });
+    queryClient.invalidateQueries({ queryKey: ['qv-bills', biz._id] }); // a payment clears bills
   };
 
   async function remind() {
@@ -92,10 +96,10 @@ export default function Customer() {
                     <Link to={`/billing/bills/${x.id}`}>Bill {x.billNo}</Link>
                     <small className="qv-muted"> · {x.itemCount} {x.itemCount === 1 ? 'item' : 'items'} · {MODE_LABEL[x.paymentMode]}</small>
                     {x.cancelledAt && <span className="badge red"> Cancelled</span>}
-                    {dues && x.duePaise > 0 && !x.cancelledAt && <span className="badge amber">{formatRupees(x.duePaise)} on credit</span>}
+                    {dues && x.duePaise > 0 && !x.cancelledAt && <> <span className="badge amber">{formatRupees(x.duePaise)} to pay</span></>}
                   </td>
                   <td className={`n b${x.cancelledAt ? ' struck' : ''}`}>{formatRupees(x.totalPaise - (x.returnedPaise || 0))}</td>
-                  <td className="n qv-muted">{x.paymentMode === 'credit' ? formatRupees(x.totalPaise - (x.returnedPaise || 0) - x.duePaise) : formatRupees(x.totalPaise - (x.returnedPaise || 0))}</td>
+                  <td className="n qv-muted">{x.paymentMode === 'credit' ? formatRupees(x.paidPaise) : formatRupees(x.totalPaise - (x.returnedPaise || 0))}</td>
                   <td />
                 </tr>
               ) : (
@@ -116,10 +120,10 @@ export default function Customer() {
       {modal === 'pay' && (
         <TakePayment
           customer={c}
-          onClose={() => setModal(null)}
+          onClose={closeModal}
           onSave={async (body) => {
             const res = await shopApi(biz._id, `/customers/${c.id}/payments`, { method: 'POST', body });
-            setModal(null);
+            closeModal();
             toast(`${formatRupees(Math.round(body.amountRupees * 100))} received. ${res.customer.balancePaise > 0 ? `Still owes ${formatRupees(res.customer.balancePaise)}.` : 'All paid.'}`);
             refresh();
           }}
@@ -129,7 +133,7 @@ export default function Customer() {
         <EditCustomer
           customer={c}
           settings={settings}
-          onClose={() => setModal(null)}
+          onClose={closeModal}
           onSave={async (body) => {
             await shopApi(biz._id, `/customers/${c.id}`, { method: 'PATCH', body });
             toast('Customer details saved.');
@@ -149,6 +153,7 @@ function TakePayment({ customer, onClose, onSave }) {
   const [err, setErr] = useState(null);
   const [saving, setSaving] = useState(false);
   const [clientId] = useState(newClientId);
+  const over = Math.round((parseRupeesInput(amount) ?? 0) * 100) - Math.max(0, customer.balancePaise);
   async function submit(e) {
     e.preventDefault();
     const r = parseRupeesInput(amount);
@@ -162,6 +167,7 @@ function TakePayment({ customer, onClose, onSave }) {
         <h3>Take payment</h3>
         <p className="qv-muted">{customer.name || customer.phoneDisplay}{customer.balancePaise > 0 ? ` owes ${formatRupees(customer.balancePaise)}` : ''}</p>
         <Field label="Amount received ₹"><input autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" /></Field>
+        {over > 0 && <p className="qv-muted qv-small">{formatRupees(over)} more than they owe. It is kept as their advance.</p>}
         <Seg options={MODES} value={mode} onChange={setMode} small />
         <Field label="Note"><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" maxLength={200} /></Field>
         {err && <div className="qv-error">{err}</div>}

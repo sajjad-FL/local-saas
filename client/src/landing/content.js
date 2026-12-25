@@ -6,11 +6,13 @@ export const LOGIN = '/login';
 
 // Contact and legal links. Leave a value null to hide its link in the footer
 // until the page or address exists (no dead links on the live site).
+// The email and WhatsApp number also show as the contact on the privacy, terms and deletion pages.
 export const CONTACT = {
   email: null,          // e.g. 'hello@quivom.in'
   whatsapp: null,       // e.g. '919876543210'
-  privacyUrl: null,     // e.g. '/privacy' or 'https://quivom.in/privacy'
-  termsUrl: null,       // e.g. '/terms'
+  privacyUrl: '/privacy', // the words are in legal.js
+  termsUrl: '/terms',
+  deleteUrl: '/delete-account',
 };
 
 // Business types: `signupType` must match a type key the signup form knows (null opens the default).

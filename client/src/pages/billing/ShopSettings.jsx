@@ -88,7 +88,7 @@ function Form({ biz, settings }) {
           <Field label="Bill numbers"><Seg options={[{ key: 'fy', label: `By year (${s.fy}/0001)` }, { key: 'short', label: 'Short (1, 2, 3…)' }]} value={v.billNoStyle} onChange={set('billNoStyle')} small /></Field>
           <Field label="Paper" hint="Print on the website uses this size."><Seg options={[{ key: '58', label: '58 mm roll' }, { key: '80', label: '80 mm roll' }, { key: 'a4', label: 'A4' }]} value={v.paper} onChange={set('paper')} small /></Field>
           <h2 className="qv-h2-gap">Selling</h2>
-          {takesDues(biz) && <label className="qv-check"><input type="checkbox" checked={v.creditEnabled} onChange={set('creditEnabled')} /> Credit (pay later): customers can owe you</label>}
+          {takesDues(biz) && <label className="qv-check"><input type="checkbox" checked={v.creditEnabled} onChange={set('creditEnabled')} /> Udhaar / Baki (pay later): customers can pay part now and the rest later. See who owes how much and remind them.</label>}
           <label className="qv-check"><input type="checkbox" checked={v.wholesaleEnabled} onChange={set('wholesaleEnabled')} /> A second, lower price for bulk buyers</label>
           {v.wholesaleEnabled && <Field label="Name for that price"><input value={v.wholesaleLabel} onChange={set('wholesaleLabel')} maxLength={20} /></Field>}
           {(medical || s.batchesEnabled) && <label className="qv-check"><input type="checkbox" checked={v.batchesEnabled} onChange={set('batchesEnabled')} /> New {medical ? 'medicines' : 'items'} keep stock by batch and expiry</label>}
