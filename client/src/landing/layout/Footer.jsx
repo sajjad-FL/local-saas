@@ -48,6 +48,7 @@ export default function Footer() {
   const legal = [];
   if (CONTACT.privacyUrl) legal.push({ label: 'Privacy Policy', href: CONTACT.privacyUrl });
   if (CONTACT.termsUrl) legal.push({ label: 'Terms of Service', href: CONTACT.termsUrl });
+  if (CONTACT.deleteUrl) legal.push({ label: 'Delete account', href: CONTACT.deleteUrl });
 
   return (
     <footer className="qv-footer">

@@ -66,12 +66,40 @@ export const lineBatchLabel = (l) => (l.batches || [])
   .map((b) => `Batch ${b.batchNo}${b.expiry ? ` · Exp ${expiryLabel(b.expiry)}` : ''}`)
   .join(', ');
 
-// What is still owed on a bill: total, less paid at the counter, less returns taken off the account.
+// What a bill put on the customer's account: the part not paid at the counter, less returns taken
+// off the account. Below 0 when more came back than was left to pay.
+export function billOnAccount(bill) {
+  if (bill.cancelledAt) return 0;
+  const creditReturns = (bill.returns || []).filter((r) => r.refundMode === 'credit').reduce((s, r) => s + r.refundPaise, 0);
+  return (bill.paymentMode === 'credit' ? bill.totalPaise - (bill.paidPaise ?? 0) : 0) - creditReturns;
+}
+
+/**
+ * Payments are taken for the customer, not for one bill, and clear the oldest bill first. So what
+ * they still owe sits on their newest bills. bills: newest first. Returns Map(bill id -> paise due).
+ */
+export function spreadBalance(balancePaise, bills) {
+  const dues = new Map();
+  let left = balancePaise;
+  for (const b of bills) {
+    if (left <= 0) break;
+    const due = b.paymentMode === 'credit' ? Math.min(left, billOnAccount(b)) : 0;
+    if (due <= 0) continue;
+    dues.set(String(b._id), due);
+    left -= due;
+  }
+  return dues;
+}
+
+// What is still owed on a bill. $locals.duePaise (set by withDues in billingRoutes) counts payments
+// taken later; without it, this is what was owed when the bill was made.
 export function billDue(bill) {
   if (bill.cancelledAt || bill.paymentMode !== 'credit') return 0;
-  const creditReturns = (bill.returns || []).filter((r) => r.refundMode === 'credit').reduce((s, r) => s + r.refundPaise, 0);
-  return Math.max(0, bill.totalPaise - (bill.paidPaise ?? 0) - creditReturns);
+  return bill.$locals?.duePaise ?? Math.max(0, billOnAccount(bill));
 }
+
+// How much of a bill was paid after the sale.
+export const billPaidLater = (bill) => (bill.paymentMode === 'credit' ? Math.max(0, billOnAccount(bill)) - billDue(bill) : 0);
 
 // upi://pay link: any UPI app opens it with the amount filled in. Also the content of the QR.
 export function upiLink({ upiId, payee, amountPaise, note }) {
@@ -127,7 +155,8 @@ export function billMessage({ shopName, bill, url, pdfUrl, timeZone }) {
   if (bill.returnedPaise > 0) rows.push(two('Returned', `-${amount(bill.returnedPaise)}`));
   if (bill.paymentMode === 'credit') {
     const due = billDue(bill);
-    if (bill.paidPaise > 0) rows.push(two('Paid', amount(bill.paidPaise)));
+    const paid = (bill.paidPaise ?? 0) + billPaidLater(bill);
+    if (paid > 0) rows.push(two('Paid', amount(paid)));
     if (due > 0) rows.push(two('BALANCE DUE', `₹${amount(due)}`));
   } else {
     rows.push(two('Paid by', paymentLabel(bill.paymentMode)));
@@ -152,10 +181,11 @@ export function reminderMessage({ shopName, name, balancePaise, upiId }) {
 }
 
 // Offer text for one customer: {name} becomes their name ("there" when we don't know it).
-export function promoMessage(template, { name, shopName }) {
+// product: the text about the advertised product, with its link (offers.js adText).
+export function promoMessage(template, { name, shopName, product }) {
   const first = (name || '').trim().split(/\s+/)[0];
   const body = template.replaceAll('{name}', first || 'there').replaceAll('{shop}', shopName || '');
-  return `${body}\n\n— ${shopName}\nReply STOP to stop offers.`;
+  return `${body}${product ? `\n\n${product}` : ''}\n\n— ${shopName}`;
 }
 
 export const waLink = (phone, text) => `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;

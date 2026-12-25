@@ -281,9 +281,9 @@ export default function ShopReports() {
                 <section className="rpt-card">
                   <Head icon={WalletIcon}>{profile.menu ? 'Returns and discounts' : 'How customers paid'}</Head>
                   {!profile.menu && Object.entries(r.byMode).filter(([m, p]) => p > 0 && (dues || m !== 'credit')).map(([m, p]) => (
-                    <Line key={m} cls="fill" label={m === 'credit' ? 'On credit, not paid yet' : MODE_LABEL[m]}>{rs(p)}</Line>
+                    <Line key={m} cls="fill" label={m === 'credit' ? 'Udhaar given' : MODE_LABEL[m]}>{rs(p)}</Line>
                   ))}
-                  {dues && r.collectedPaise > 0 && <Line cls="fill" label="Dues collected">{rs(r.collectedPaise)}</Line>}
+                  {dues && r.collectedPaise > 0 && <Line cls="fill" label="Udhaar collected">{rs(r.collectedPaise)}</Line>}
                   {r.returnsPaise > 0 && <Line cls="fill" label="Given back for returns">{rs(r.returnsPaise)}</Line>}
                   {r.discountPaise > 0 && <Line cls="fill" label="Discounts given">{rs(r.discountPaise)}</Line>}
                 </section>

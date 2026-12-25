@@ -14,7 +14,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'node:crypto';
-import { compressImage, maxStoredImageBytes } from './imageCompress.js';
+import { cardImage, compressImage, maxStoredImageBytes } from './imageCompress.js';
 
 // Add a project here (and its R2_BUCKET_<NAME> / R2_PUBLIC_URL_<NAME> in .env) to give it a bucket.
 export const PROJECTS = ['elqivo', 'qevion', 'dwijo'];
@@ -158,6 +158,26 @@ export async function finalizeStoredPhoto(url, { project, businessId, kind = 'pr
   const { bucket } = storageFor(project);
   await s3().send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: small.body, ContentType: small.contentType }));
   await deleteKeys(loc.bucket, [loc.key]);
+  return publicUrlFor(project, key);
+}
+
+// Saves a small JPEG copy of a photo this shop already stored, for a page shared as a link.
+export async function copyPhotoForLink(url, { project, businessId, kind = 'products', toKind }) {
+  const loc = locateOwnPhoto(url, { project, businessId, kind });
+  if (!loc) throw httpError(400, 'Photo must be one uploaded for this shop');
+  let original;
+  try {
+    const obj = await s3().send(new GetObjectCommand({ Bucket: loc.bucket, Key: loc.key }));
+    if (obj.ContentLength > maxUploadBytes()) throw httpError(413, `Image is larger than ${Math.round(maxUploadBytes() / 1048576)}MB`);
+    original = Buffer.from(await obj.Body.transformToByteArray());
+  } catch (err) {
+    if (err.status) throw err;
+    if (err.name !== 'NoSuchKey') console.error('R2 read failed:', err.message);
+    throw httpError(400, 'The photo could not be opened. Choose the photo again, or remove it.');
+  }
+  const small = await cardImage(original);
+  const key = newKey({ project, businessId, contentType: small.contentType, kind: toKind });
+  await s3().send(new PutObjectCommand({ Bucket: storageFor(project).bucket, Key: key, Body: small.body, ContentType: small.contentType }));
   return publicUrlFor(project, key);
 }
 

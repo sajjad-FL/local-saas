@@ -67,7 +67,7 @@ export default function Bill() {
   async function onCancel() {
     const ok = await confirmAction({
       title: `Cancel bill ${bill.billNo}?`,
-      message: `It stays in the list marked cancelled, items go back into stock${bill.duePaise > 0 ? `, and ${formatRupees(bill.duePaise)} comes off what ${bill.customerName || 'the customer'} owes` : ''}. This can't be undone.`,
+      message: `It stays in the list marked cancelled, items go back into stock${bill.duePaise > 0 ? `, and ${formatRupees(bill.duePaise)} comes off what ${bill.customerName || 'the customer'} owes` : ''}${bill.paidLaterPaise > 0 ? `. The ${formatRupees(bill.paidLaterPaise)} they paid later stays in their account` : ''}. This can't be undone.`,
       confirmText: 'Cancel bill',
       cancelText: 'Keep bill',
       danger: true,
@@ -104,7 +104,7 @@ export default function Bill() {
             <StatusIcon size={22} />
             <div>
               <b>
-                {cancelled ? 'Cancelled' : bill.duePaise > 0 ? `${formatRupees(bill.duePaise)} to pay later` : `Paid ${formatRupees(bill.totalPaise - bill.returnedPaise)}${settings.shopKind === 'restaurant' ? '' : ` by ${paymentLabel(bill.paymentMode)}`}`}
+                {cancelled ? 'Cancelled' : bill.duePaise > 0 ? `${formatRupees(bill.duePaise)} to pay later` : `Paid ${formatRupees(bill.totalPaise - bill.returnedPaise)}${settings.shopKind === 'restaurant' ? '' : bill.paymentMode === 'credit' ? ' in full' : ` by ${paymentLabel(bill.paymentMode)}`}`}
               </b>
               <small>{order ? `${order} · ` : ''}{when(bill.soldAt)}{bill.cashierName ? ` · ${bill.cashierName}` : ''}{bill.sentAt ? ' · sent on WhatsApp' : ''}</small>
             </div>
@@ -123,6 +123,7 @@ export default function Bill() {
                 {bill.customerPhone && <small>{prettyPhone(bill.customerPhone)}</small>}
               </div>
               {!bill.customerPhone && !cancelled && level >= 1 && <button type="button" className="btn-secondary" onClick={() => setCustomerOpen(true)}>Add number</button>}
+              {bill.customerId && bill.duePaise > 0 && level >= 1 && <Link className="btn-secondary" to={`/billing/customers/${bill.customerId}?pay=1`}>Take payment</Link>}
             </div>
             <div className="qv-lines">
               {bill.items.map((l, i) => (
@@ -132,6 +133,13 @@ export default function Bill() {
                 </div>
               ))}
               <div className="qv-bline total"><span>Total</span><b>{formatRupees(bill.totalPaise)}</b></div>
+              {bill.paymentMode === 'credit' && !cancelled && (
+                <>
+                  <div className="qv-bline"><span>Paid at the counter</span><b>{formatRupees(bill.paidPaise)}</b></div>
+                  {bill.paidLaterPaise > 0 && <div className="qv-bline"><span>Paid later</span><b className="t-green">{formatRupees(bill.paidLaterPaise)}</b></div>}
+                  <div className="qv-bline"><span>Still to pay</span><b className={bill.duePaise > 0 ? 't-amber' : 't-green'}>{formatRupees(bill.duePaise)}</b></div>
+                </>
+              )}
             </div>
           </div>
 
@@ -240,7 +248,7 @@ function ReturnItems({ bill, onClose, onSave }) {
   const lines = bill.items.map((l, i) => ({ ...l, index: i, left: Math.round((l.qty - (l.returnedQty || 0)) * 1000) / 1000 })).filter((l) => l.left > 0);
   const [qty, setQty] = useState({});
   const [damaged, setDamaged] = useState({});
-  const [mode, setMode] = useState(bill.paymentMode === 'credit' && bill.customerId ? 'credit' : ['cash', 'upi', 'card', 'other'].includes(bill.paymentMode) ? bill.paymentMode : 'cash');
+  const [mode, setMode] = useState(bill.duePaise > 0 && bill.customerId ? 'credit' : ['cash', 'upi', 'card', 'other'].includes(bill.paymentMode) ? bill.paymentMode : 'cash');
   const [err, setErr] = useState(null);
   const [saving, setSaving] = useState(false);
   const ratio = bill.subtotalPaise > 0 ? bill.totalPaise / bill.subtotalPaise : 0;
@@ -285,6 +293,7 @@ function ReturnItems({ bill, onClose, onSave }) {
         <span className="qv-field-label">Money back</span>
         <Seg options={modes} value={mode} onChange={setMode} small />
         <div className="qv-due"><span>{mode === 'credit' ? 'Comes off what they owe' : 'Give back'}</span><b>{formatRupees(refund)}</b></div>
+        {mode === 'credit' && refund > bill.duePaise && <p className="qv-muted qv-small">Anything over what they owe is kept as their advance.</p>}
         {err && <div className="qv-error">{err}</div>}
         <button type="submit" className="btn qv-big" disabled={saving}>{saving ? 'Saving…' : 'Save return'}</button>
       </form>

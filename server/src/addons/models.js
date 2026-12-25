@@ -289,6 +289,18 @@ export const InventoryCounter = model('InventoryCounter', inventoryCounterSchema
 // A WhatsApp offer message, sent by hand one customer at a time (wa.me links).
 export const AUDIENCES = ['all', 'inactive30', 'top'];
 
+// A product advertised in an offer, as it was when the offer was made (see offers.js).
+const promotionAdSchema = new Schema({
+  productId: { type: Schema.Types.ObjectId, ref: 'InventoryProduct', required: true },
+  name: { type: String, required: true, maxlength: 200 },
+  unit: { type: String, enum: UNITS, default: 'pcs' },
+  pricePaise: { type: Number, required: true, min: 0 }, // the usual price
+  offerPricePaise: { type: Number, min: 0 }, // the special price, below the usual one
+  details: { type: String, maxlength: 500 },
+  photos: { type: [String], default: [] }, // the ad's own copies, the main one (WhatsApp's card) first
+  endsAt: Date, // end of the last day; after it the page says the offer has ended
+}, { _id: false });
+
 const inventoryPromotionSchema = new Schema({
   businessId: { type: Schema.Types.ObjectId, ref: 'Business', required: true, index: true },
   createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
@@ -297,7 +309,10 @@ const inventoryPromotionSchema = new Schema({
   audienceIds: { type: [Schema.Types.ObjectId], default: [] }, // who it was for, fixed when created
   audienceCount: { type: Number, default: 0 },
   sentTo: { type: [Schema.Types.ObjectId], default: [] }, // customers it was sent to
+  ad: { type: promotionAdSchema, default: undefined },
+  shareToken: String, // the ad's public page: /api/offer/<shareToken>
 }, { timestamps: true });
+inventoryPromotionSchema.index({ shareToken: 1 }, { unique: true, sparse: true });
 
 export const InventoryPromotion = model('InventoryPromotion', inventoryPromotionSchema);
 

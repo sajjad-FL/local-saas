@@ -210,9 +210,9 @@ export default function NewSale() {
     if (phone.trim() && !waNumber) return 'That WhatsApp number doesn’t look right. Use a 10-digit mobile number.';
     if (discount.trim() && parseRupeesInput(discount) == null) return 'Enter the discount in ₹.';
     if (mode === 'credit') {
-      if (!waNumber) return 'A credit bill needs the customer’s WhatsApp number, so you know who owes it.';
+      if (!waNumber) return 'Udhaar needs the customer’s WhatsApp number, so you know who owes it.';
       if (paidNow.trim() && parseRupeesInput(paidNow) == null) return 'Enter what was paid now in ₹.';
-      if (paidNowPaise >= totals.totalPaise) return 'Paid in full: choose Cash, UPI or Card instead of Credit.';
+      if (paidNowPaise >= totals.totalPaise) return 'Paid in full: choose Cash, UPI or Card instead of Udhaar.';
     }
     if (send && !waNumber) return 'Enter the customer’s WhatsApp number to send the bill.';
     return null;
@@ -284,7 +284,7 @@ export default function NewSale() {
   if (isLoading || !settings) return <Loader label={`Loading your ${profile.items}`} />;
 
   // a restaurant isn't asked how the customer paid: its bills are saved as cash
-  const modes = [...PAID, ...(creditOn ? [{ key: 'credit', label: 'Credit' }] : [])];
+  const modes = [...PAID, ...(creditOn ? [{ key: 'credit', label: 'Udhaar' }] : [])];
 
   const customerInfo = waNumber && (
     <div className="qv-cust">
@@ -462,6 +462,7 @@ export default function NewSale() {
             {totalBox}
           </div>
           {mode === 'credit' && <div className="qv-due">Pays later <b>{formatRupees(duePaise)}</b></div>}
+          {mode === 'credit' && known?.balancePaise > 0 && <p className="qv-muted qv-small">With the old {formatRupees(known.balancePaise)}, they will owe {formatRupees(known.balancePaise + duePaise)}.</p>}
           {error && <div className="qv-error" role="alert">{error}</div>}
           <div className="qv-btns">
             <button type="button" className="btn-secondary qv-big" onClick={() => void onSave(false)} disabled={!!saving || !items.length}>

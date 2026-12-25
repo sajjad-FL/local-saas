@@ -19,6 +19,24 @@ function httpError(status, message) {
   return Object.assign(new Error(message), { status });
 }
 
+// A copy for link cards: WhatsApp skips the photo of a link when the file is big.
+const CARD_BYTES = 280_000;
+const CARD_STEPS = [{ edge: 1080, quality: 80 }, { edge: 960, quality: 70 }, { edge: 800, quality: 60 }, { edge: 640, quality: 50 }];
+export async function cardImage(body) {
+  let out;
+  try {
+    for (const { edge, quality } of CARD_STEPS) {
+      out = await sharp(body, { failOn: 'none' }).rotate()
+        .resize({ width: edge, height: edge, fit: 'inside', withoutEnlargement: true })
+        .flatten({ background: '#ffffff' }).jpeg({ quality, mozjpeg: true }).toBuffer();
+      if (out.byteLength <= CARD_BYTES) break;
+    }
+  } catch {
+    throw httpError(415, 'This photo could not be read. Try another one.');
+  }
+  return { body: out, contentType: 'image/jpeg' };
+}
+
 // Returns { body, contentType }. Photos with see-through parts become WebP (keeps the
 // transparency), everything else JPEG; camera rotation is applied so nothing ends up sideways.
 export async function compressImage(body, contentType) {

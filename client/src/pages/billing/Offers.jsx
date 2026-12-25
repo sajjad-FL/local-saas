@@ -6,9 +6,12 @@ import { toast } from '../../toast.jsx';
 import { Loader, WhatsAppIcon, CheckIcon, SendIcon } from '../../ui.jsx';
 import { shopApi, formatWhen, shopProfile } from '../../billing/lib.js';
 import { useShopSettings, PageHead, Empty, Seg, Field, canManage } from '../../billing/parts.jsx';
+import { ProductAdEditor, WaText, adBody, adError, adPreview, adPriceText } from '../../billing/ProductAd.jsx';
 import '../../billing/billing.css';
 
 const AUDIENCE = { all: 'Everyone who agreed', inactive30: 'Not seen in 30 days', top: 'Top 20 customers' };
+// Starts the message when a product is picked and nothing is written yet.
+const AD_MESSAGE = 'Hi {name}! We have a special offer for you.';
 
 /** WhatsApp offers: write one message, then send it to each customer who agreed to get offers. */
 export default function Offers() {
@@ -20,18 +23,31 @@ export default function Offers() {
   const profile = shopProfile(settings?.shopKind);
   const [message, setMessage] = useState('');
   const [audience, setAudience] = useState('all');
+  const [ad, setAd] = useState(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [saving, setSaving] = useState(false);
   const manage = canManage(settings);
 
+  // Takes the next ad, or a function of the current one (a photo can finish uploading later).
+  function onAd(next) {
+    if (typeof next === 'function') return setAd(next);
+    if (next && !message.trim()) setMessage(AD_MESSAGE);
+    if (!next && message === AD_MESSAGE) setMessage('');
+    setAd(next);
+  }
+
   async function create(e) {
     e.preventDefault();
     if (!message.trim()) return setErr('Write the offer message.');
+    if (ad && adError(ad)) return setErr(adError(ad));
     setSaving(true);
     setErr(null);
     try {
-      const res = await shopApi(biz._id, '/promotions', { method: 'POST', body: { message: message.trim(), audience } });
+      const res = await shopApi(biz._id, '/promotions', { method: 'POST', body: { message: message.trim(), audience, ...(ad ? { product: adBody(ad) } : {}) } });
       queryClient.invalidateQueries({ queryKey: ['qv-offers', biz._id] });
+      // A server without product offers saves the message only: stop before it is sent without the product.
+      if (ad && !res.promotion.product) throw new Error(`The ${profile.item} could not be added: the server needs an update first. Nothing was sent.`);
       toast('Offer saved. Send it to each customer from this list.');
       navigate(`/billing/offers/${res.promotion.id}`);
     } catch (x) {
@@ -52,7 +68,8 @@ export default function Offers() {
           <h2>New offer</h2>
           {!manage ? <p className="qv-muted">Only the owner or a manager can send offers.</p> : (
             <>
-              <Field label="Message" hint="{name} becomes the customer’s first name. Your shop name and “Reply STOP to stop offers” are added at the end.">
+              <ProductAdEditor bizId={biz._id} profile={profile} ad={ad} onChange={onAd} onBusy={setPhotoBusy} />
+              <Field label="Message" hint="{name} becomes the customer’s first name. Your shop name is added at the end.">
                 <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={5} maxLength={1000} placeholder="Hi {name}! …" />
               </Field>
               <div className="qv-chips">
@@ -61,8 +78,18 @@ export default function Offers() {
               <Field label="Send to">
                 <Seg options={Object.entries(AUDIENCE).map(([k, label]) => ({ key: k, label: `${label} (${counts[k] ?? 0})` }))} value={audience} onChange={setAudience} small />
               </Field>
+              {ad && (
+                <div className="qv-field">
+                  <span className="qv-field-label">How it looks</span>
+                  <div className="qv-wa-bubble">
+                    <AdCard photo={ad.photos[0]} name={ad.product.name} price={adPriceText(ad)} />
+                    <WaText>{`${message.trim().replaceAll('{name}', 'Ravi').replaceAll('{shop}', biz.name)}\n\n${adPreview(ad)}\n\n— ${biz.name}`}</WaText>
+                  </div>
+                  <small className="qv-field-hint">WhatsApp makes the photo card from the link, so it can look a little different.</small>
+                </div>
+              )}
               {err && <div className="qv-error">{err}</div>}
-              <button type="submit" className="btn qv-big qv-gold" disabled={saving || !counts[audience]}>{saving ? 'Making the list…' : <><SendIcon size={15} /> Make the send list</>}</button>
+              <button type="submit" className="btn qv-big qv-gold" disabled={saving || photoBusy || !counts[audience]}>{saving ? 'Making the list…' : <><SendIcon size={15} /> Make the send list</>}</button>
               <p className="qv-muted qv-small">WhatsApp opens for each customer with the message ready. You press send. Only customers who said yes at billing are on the list.</p>
             </>
           )}
@@ -74,7 +101,7 @@ export default function Offers() {
               <tbody>
                 {data.items.map((p) => (
                   <tr key={p.id} onClick={() => navigate(`/billing/offers/${p.id}`)}>
-                    <td className="qv-name-cell qv-wrap"><Link to={`/billing/offers/${p.id}`} onClick={(e) => e.stopPropagation()}>{p.message.length > 80 ? `${p.message.slice(0, 78)}…` : p.message}</Link><small>{AUDIENCE[p.audience]} · {formatWhen(p.createdAt)}</small></td>
+                    <td className="qv-name-cell qv-wrap"><Link to={`/billing/offers/${p.id}`} onClick={(e) => e.stopPropagation()}>{p.message.length > 80 ? `${p.message.slice(0, 78)}…` : p.message}</Link><small>{p.product ? `${p.product.name} · ` : ''}{AUDIENCE[p.audience]} · {formatWhen(p.createdAt)}</small></td>
                     <td className="n">{p.sentCount >= p.audienceCount ? <span className="badge green">All sent</span> : <span className="badge amber">{p.sentCount} of {p.audienceCount} sent</span>}</td>
                   </tr>
                 ))}
@@ -86,6 +113,15 @@ export default function Offers() {
     </div>
   );
 }
+
+/** The photo card WhatsApp shows above the text of a message with a product link. */
+const AdCard = ({ photo, name, price }) => (
+  <div className="qv-ad-card">
+    {photo && <img src={photo} alt="" />}
+    <b>{name}</b>
+    {price && <span>{price}</span>}
+  </div>
+);
 
 /** One offer's send list: open WhatsApp for each customer; sent ones are ticked. */
 export function Offer() {
@@ -132,8 +168,9 @@ export function Offer() {
         </section>
         <aside className="card qv-section">
           <h2>The message</h2>
-          <div className="qv-wa-bubble">{preview}</div>
+          <div className="qv-wa-bubble"><WaText>{preview}</WaText></div>
           <p className="qv-muted qv-small">Each customer sees their own name.</p>
+          {p.product && <a className="btn-secondary" href={p.product.url} target="_blank" rel="noopener noreferrer">See the page customers open</a>}
         </aside>
       </div>
     </div>

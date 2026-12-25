@@ -1,6 +1,7 @@
 {
   "rewrites": [
     { "source": "/billing-software-:city", "destination": "/billing-software-:city/index.html" },
+    { "source": "/:page(privacy|terms|delete-account)", "destination": "/:page/index.html" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

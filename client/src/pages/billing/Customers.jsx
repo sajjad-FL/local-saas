@@ -5,7 +5,7 @@ import { useBiz } from '../../contexts.js';
 import { toast } from '../../toast.jsx';
 import { PlusIcon, SearchIcon, Loader, WhatsAppIcon } from '../../ui.jsx';
 import { shopApi, qs, formatRupees, formatWhen, normalizeWhatsApp } from '../../billing/lib.js';
-import { PageHead, Tabs, Empty, Modal, Field, Stat, takesDues } from '../../billing/parts.jsx';
+import { PageHead, Tabs, Empty, Modal, Field, Stat, useShopSettings, showsDues } from '../../billing/parts.jsx';
 import '../../billing/billing.css';
 
 const FILTERS = [
@@ -35,7 +35,8 @@ export default function Customers() {
   });
   const first = data?.pages[0];
   const rows = data?.pages.flatMap((p) => p.items) ?? [];
-  const dues = takesDues(biz);
+  const { data: settings } = useShopSettings(biz._id);
+  const dues = showsDues(biz, settings, first?.owed?.count > 0 || filter === 'owes');
   const owed = dues ? first?.owed : null;
   const filters = dues ? FILTERS : FILTERS.filter((f) => f.key !== 'owes');
 

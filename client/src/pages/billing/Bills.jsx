@@ -86,7 +86,6 @@ export default function Bills() {
   const biz = useBiz();
   const { data: settings } = useShopSettings(biz._id);
   const restaurant = settings?.shopKind === 'restaurant';
-  const filters = restaurant ? RESTAURANT_FILTERS : SHOP_FILTERS;
   const navigate = useNavigate();
   const phone = useMedia('(max-width: 640px)');
   const wide = useMedia('(min-width: 1201px)');
@@ -132,6 +131,8 @@ export default function Bills() {
     ...(summary ? { null: summary.count, ...summary.byOrderType, cancelled: summary.cancelledCount } : {}),
     unpaid: first?.unpaidCount ?? 0, // every day's: money owed stays owed
   };
+  // Unpaid bills are only there with udhaar on, or while an old one is still open.
+  const filters = restaurant ? RESTAURANT_FILTERS : SHOP_FILTERS.filter((f) => f.key !== 'unpaid' || settings?.creditEnabled || counts.unpaid > 0 || filter === 'unpaid');
 
   // more than one day in the list: a heading for each
   const days = [];
