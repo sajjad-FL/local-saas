@@ -1492,9 +1492,9 @@ billPages.get(['/offer/:token', '/api/offer/:token'], wrap(async (req, res) => {
 
 // The Play Store needs a privacy policy and a way to ask for deletion, both at a public URL.
 billPages.get(['/qevion/privacy', '/api/qevion/privacy'], (req, res) => {
-  res.set('Cache-Control', 'public, max-age=3600').type('html').send(page('QEVION privacy policy', `<div class="slip">
-<h1>QEVION privacy policy</h1>
-<p class="muted">QEVION is the stock and billing app of Quivom. Last updated 15 December 2026.</p>
+  res.set('Cache-Control', 'public, max-age=3600').type('html').send(page('Quivom privacy policy', `<div class="slip">
+<h1>Quivom privacy policy</h1>
+<p class="muted">This is the short version for shops that use the Quivom app. The <a href="https://quivom.com/privacy">full privacy policy</a> covers everything in Quivom. Last updated 26 December 2026.</p>
 <h2>What we keep</h2>
 <ul>
 <li>Your shop account: name, phone number and the shops you run.</li>
@@ -1515,9 +1515,9 @@ billPages.get(['/qevion/privacy', '/api/qevion/privacy'], (req, res) => {
 });
 
 billPages.get(['/qevion/delete-account', '/api/qevion/delete-account'], (req, res) => {
-  res.set('Cache-Control', 'public, max-age=3600').type('html').send(page('Delete your QEVION account', `<div class="slip">
-<h1>Delete your QEVION account</h1>
-<p>Open QEVION, go to <strong>More → Delete my account</strong> and confirm. Or message Quivom support on WhatsApp from the app's Help with your registered phone number.</p>
+  res.set('Cache-Control', 'public, max-age=3600').type('html').send(page('Delete your Quivom account', `<div class="slip">
+<h1>Delete your Quivom account</h1>
+<p>If you run a shop, open Quivom, go to <strong>More → Delete my account</strong> and send the request. Or message Quivom support on WhatsApp from the app's Help with your registered phone number.</p>
 <p>Within 7 days we delete your account and your shops' data: products, stock, bills, customers and photos. Bills you already sent stay on your customers' phones. We confirm on WhatsApp when it is done.</p>
 <p class="muted">Records the law makes us keep, such as payments you made to Quivom, are kept for as long as the law requires and then deleted.</p>
 </div>`));
