@@ -97,7 +97,7 @@ inventoryProductSchema.index({ businessId: 1, updatedAt: 1 }); // offline sync: 
 export const InventoryProduct = model('InventoryProduct', inventoryProductSchema);
 
 // Every change to a product's stock, so the shop can see why a count is what it is.
-export const STOCK_REASONS = ['opening', 'sale', 'return', 'cancel', 'stock_in', 'correction', 'expired', 'supplier_return'];
+export const STOCK_REASONS = ['opening', 'sale', 'return', 'cancel', 'stock_in', 'correction', 'expired', 'supplier_return', 'damaged'];
 
 const inventoryStockMoveSchema = new Schema({
   businessId: { type: Schema.Types.ObjectId, ref: 'Business', required: true },
@@ -108,10 +108,16 @@ const inventoryStockMoveSchema = new Schema({
   billId: { type: Schema.Types.ObjectId, ref: 'InventoryBill' },
   billNo: String,
   note: { type: String, trim: true, maxlength: 200 },
+  // damaged only: what was lost, kept here so reports stay right after a price change or a delete
+  name: String,
+  unit: String,
+  lossPaise: Number, // at cost; missing when the product had no cost price
+  undoneAt: Date, // entered by mistake: stock went back, no loss
   by: { type: Schema.Types.ObjectId, ref: 'User' },
   byName: String,
 }, { timestamps: { createdAt: true, updatedAt: false } });
 inventoryStockMoveSchema.index({ productId: 1, createdAt: -1 });
+inventoryStockMoveSchema.index({ businessId: 1, createdAt: -1 }, { partialFilterExpression: { reason: 'damaged' } }); // reports
 
 export const InventoryStockMove = model('InventoryStockMove', inventoryStockMoveSchema);
 

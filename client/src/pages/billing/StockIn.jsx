@@ -4,11 +4,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
 import { toast } from '../../toast.jsx';
 import { SearchIcon, TrashIcon, Loader } from '../../ui.jsx';
-import { shopApi, formatRupees, qtyLabel, parseRupeesInput, searchProducts, barcodeKey, isService, shopProfile, MODE_LABEL } from '../../billing/lib.js';
+import { shopApi, formatRupees, qtyLabel, parseRupeesInput, searchProducts, barcodeKey, isService, shopProfile, MODE_LABEL, packLabel, perUnit, roundQty } from '../../billing/lib.js';
 import { useShopSettings, useShopProducts, PageHead, Field, Seg, Empty, takesDues } from '../../billing/parts.jsx';
 import '../../billing/billing.css';
 
 const MODES = ['cash', 'upi', 'card', 'other'].map((k) => ({ key: k, label: MODE_LABEL[k] }));
+
+/** How many units a line adds: 60 petis of 210 are 12,600 eggs. */
+const unitsOf = (l) => roundQty((Number(l.qty) || 0) * ((l.pack && l.product.packs?.find((k) => k.name === l.pack)?.size) || 1));
 
 /** Goods arriving: scan or find each item, how many came and at what cost; optionally the supplier's bill. */
 export default function StockIn() {
@@ -20,7 +23,7 @@ export default function StockIn() {
   const { data: suppliers } = useQuery({ queryKey: ['qv-suppliers', biz._id, ''], queryFn: () => shopApi(biz._id, '/suppliers'), enabled: takesDues(biz) });
   const profile = shopProfile(settings?.shopKind);
   const [q, setQ] = useState('');
-  const [lines, setLines] = useState([]); // { product, qty, cost, batchNo, expiry, mrp }
+  const [lines, setLines] = useState([]); // { product, qty, pack, cost, batchNo, expiry, mrp }; pack: the count is in trays, petis…; cost is always for one unit
   const [supplier, setSupplier] = useState('');
   const [billNo, setBillNo] = useState('');
   const [billAmount, setBillAmount] = useState('');
@@ -31,12 +34,12 @@ export default function StockIn() {
 
   const goods = useMemo(() => (products ?? []).filter((p) => !isService(p)), [products]);
   const matches = q.trim() ? searchProducts(goods, q, 8) : [];
-  const costed = lines.reduce((s, l) => s + (parseRupeesInput(l.cost) != null && Number(l.qty) > 0 ? Math.round(Number(l.qty) * parseRupeesInput(l.cost) * 100) : 0), 0);
+  const costed = lines.reduce((s, l) => s + (parseRupeesInput(l.cost) != null && unitsOf(l) > 0 ? Math.round(unitsOf(l) * parseRupeesInput(l.cost) * 100) : 0), 0);
 
   function add(p) {
     setLines((list) => (list.some((l) => l.product.id === p.id && !p.tracksBatches)
       ? list.map((l) => (l.product.id === p.id ? { ...l, qty: String((Number(l.qty) || 0) + 1) } : l))
-      : [...list, { key: `${p.id}-${Date.now()}`, product: p, qty: '1', cost: p.costPaise != null ? String(p.costPaise / 100) : '', batchNo: '', expiry: '', mrp: '' }]));
+      : [...list, { key: `${p.id}-${Date.now()}`, product: p, qty: '1', pack: '', cost: p.costPaise != null ? String(p.costPaise / 100) : '', batchNo: '', expiry: '', mrp: '' }]));
     setQ('');
     search.current?.focus();
   }
@@ -57,7 +60,7 @@ export default function StockIn() {
     if (!lines.length) return toast.error(`Add at least one ${profile.item}.`);
     const items = [];
     for (const l of lines) {
-      const qty = Number(l.qty);
+      const qty = unitsOf(l);
       if (!(qty > 0) || (l.product.unit === 'pcs' && !Number.isInteger(qty))) return toast.error(`${l.product.name}: enter how many came.`);
       const item = { productId: l.product.id, qty };
       if (l.cost.trim()) {
@@ -132,11 +135,20 @@ export default function StockIn() {
                 <tbody>
                   {lines.map((l) => {
                     const c = parseRupeesInput(l.cost);
+                    const units = unitsOf(l);
                     return (
                       <tr key={l.key}>
-                        <td className="qv-name-cell"><b>{l.product.name}</b><small>{qtyLabel(l.product.stockQty, l.product.unit)} in stock now</small></td>
-                        <td className="n"><input className="qv-cell-in" value={l.qty} onChange={(e) => set(l.key, { qty: e.target.value })} inputMode="decimal" aria-label="Quantity" />{l.product.unit !== 'pcs' && <small className="qv-muted"> {l.product.unit}</small>}</td>
-                        <td className="n"><input className="qv-cell-in" value={l.cost} onChange={(e) => set(l.key, { cost: e.target.value })} inputMode="decimal" placeholder="—" aria-label="Cost price" /></td>
+                        <td className="qv-name-cell"><b>{l.product.name}</b><small>{qtyLabel(l.product.stockQty, l.product.unit)} in stock now{units > 0 ? `, ${qtyLabel(roundQty(l.product.stockQty + units), l.product.unit)} after` : ''}</small></td>
+                        <td className="n"><input className="qv-cell-in" value={l.qty} onChange={(e) => set(l.key, { qty: e.target.value })} inputMode="decimal" aria-label="Quantity" />
+                          {l.product.packs?.length ? (
+                            <select className="qv-pack qv-in-pack" value={l.pack} onChange={(e) => set(l.key, { pack: e.target.value })} aria-label="Count in">
+                              <option value="">{l.product.unit === 'pcs' ? 'Pieces' : l.product.unit}</option>
+                              {l.product.packs.map((k) => <option key={k.name} value={k.name}>{packLabel(k, l.product.unit)}</option>)}
+                            </select>
+                          ) : l.product.unit !== 'pcs' && <small className="qv-muted"> {l.product.unit}</small>}
+                          {l.pack && units > 0 && <small className="qv-muted qv-in-units">= {qtyLabel(units, l.product.unit)}</small>}
+                        </td>
+                        <td className="n"><input className="qv-cell-in" value={l.cost} onChange={(e) => set(l.key, { cost: e.target.value })} inputMode="decimal" placeholder="—" aria-label="Cost price" />{l.pack && <small className="qv-muted qv-in-units">{l.product.unit === 'pcs' ? 'for 1 piece' : perUnit(l.product.unit)}</small>}</td>
                         {lines.some((x) => x.product.tracksBatches) && (l.product.tracksBatches ? (
                           <>
                             <td><input className="qv-cell-in wide" value={l.batchNo} onChange={(e) => set(l.key, { batchNo: e.target.value.toUpperCase() })} aria-label="Batch number" /></td>
@@ -144,7 +156,7 @@ export default function StockIn() {
                             <td className="n"><input className="qv-cell-in" value={l.mrp} onChange={(e) => set(l.key, { mrp: e.target.value })} inputMode="decimal" aria-label="MRP" /></td>
                           </>
                         ) : <><td /><td /><td /></>)}
-                        <td className="n b">{c != null && Number(l.qty) > 0 ? formatRupees(Math.round(Number(l.qty) * c * 100)) : '—'}</td>
+                        <td className="n b">{c != null && units > 0 ? formatRupees(Math.round(units * c * 100)) : '—'}</td>
                         <td className="n"><button type="button" className="qv-icon-btn" aria-label="Remove" onClick={() => setLines((list) => list.filter((x) => x.key !== l.key))}><TrashIcon size={15} /></button></td>
                       </tr>
                     );

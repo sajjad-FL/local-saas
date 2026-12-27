@@ -86,5 +86,11 @@ export async function logStock(req, rows) {
   await InventoryStockMove.insertMany(list.map((r) => ({ businessId: bizId(req), by: req.userId, byName, ...r })), { ordered: false })
     .catch((err) => console.error('stock log', err.message));
 }
+/** What broken stock cost the shop, saved on its stock move. */
+export const damageLoss = (product, units, costPaise) => ({
+  name: product.name,
+  unit: product.unit || 'pcs',
+  ...(costPaise != null ? { lossPaise: Math.round(units * costPaise) } : {}),
+});
 export const escapeRegex = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

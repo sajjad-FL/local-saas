@@ -14,7 +14,7 @@ import { Business, User } from '../models/index.js';
 import { Expense } from '../models/Expense.js';
 import {
   AUDIENCES, InventoryBill, InventoryCounter, InventoryCustomer, InventoryPayment, InventoryProduct, InventoryPromotion,
-  InventoryShop, InventorySupplier, InventoryTombstone, ORDER_TYPES, PAID_MODES, PAYMENT_MODES, AccountDeletionRequest,
+  InventoryShop, InventoryStockMove, InventorySupplier, InventoryTombstone, ORDER_TYPES, PAID_MODES, PAYMENT_MODES, AccountDeletionRequest,
 } from './models.js';
 import {
   billDate, billDue, billMessage, billOnAccount, billPaidLater, spreadBalance, billNoFor, billTotals, fyLabel, normalizeWhatsApp, paymentLabel, prettyPhone,
@@ -913,13 +913,14 @@ billingRoutes.post('/bills/:id/return', wrap(async (req, res) => {
         unitsToReturn(bill.items[p.index].batches, stockUnits(p.line, p.qty));
         batchesChanged = true;
       }
-      const product = await InventoryProduct.findOne({ _id: p.line.productId, businessId: bizId(req) }).select('stockQty');
+      const product = await InventoryProduct.findOne({ _id: p.line.productId, businessId: bizId(req) }).select('stockQty name unit');
       if (product) {
         const stock = product.stockQty;
         const units = stockUnits(p.line, p.qty);
         moves.push(
           { productId: product._id, delta: units, after: roundQty(stock + units), reason: 'return', billId: bill._id, billNo: bill.billNo },
-          { productId: product._id, delta: -units, after: stock, reason: 'correction', note: 'Damaged return · thrown away', billId: bill._id, billNo: bill.billNo },
+          { productId: product._id, delta: -units, after: stock, reason: 'damaged', note: 'Damaged return · thrown away', billId: bill._id, billNo: bill.billNo,
+            name: product.name, unit: product.unit || 'pcs', ...(p.line.costPaise != null ? { lossPaise: Math.round(p.line.costPaise * p.qty) } : {}) },
         );
       }
       continue;
@@ -1107,7 +1108,7 @@ function parseRange(req) {
 billingRoutes.get('/reports', wrap(async (req, res) => {
   const { from, to, zone } = parseRange(req);
   const match = { businessId: bizId(req), cancelledAt: null, soldAt: { $gte: from, $lt: to } };
-  const [summary, days, top, collected, expenses] = await Promise.all([
+  const [summary, days, top, collected, expenses, damaged] = await Promise.all([
     salesSummary(bizId(req), from, to),
     InventoryBill.aggregate([
       { $match: match },
@@ -1140,8 +1141,16 @@ billingRoutes.get('/reports', wrap(async (req, res) => {
       { $group: { _id: '$category', rupees: { $sum: '$amount' } } },
       { $sort: { rupees: -1 } },
     ]),
+    // Broken stock, at cost
+    InventoryStockMove.aggregate([
+      { $match: { businessId: bizId(req), reason: 'damaged', undoneAt: null, createdAt: { $gte: from, $lt: to } } },
+      { $sort: { createdAt: 1 } },
+      { $group: { _id: { id: '$productId', unit: '$unit' }, name: { $last: '$name' }, qty: { $sum: { $multiply: ['$delta', -1] } }, lossPaise: { $sum: { $ifNull: ['$lossPaise', 0] } }, costKnown: { $min: { $cond: [{ $eq: [{ $ifNull: ['$lossPaise', null] }, null] }, 0, 1] } } } },
+      { $sort: { lossPaise: -1, qty: -1 } },
+    ]),
   ]);
   const expensesPaise = Math.round(expenses.reduce((s, x) => s + x.rupees, 0) * 100);
+  const damagedPaise = damaged.reduce((s, x) => s + x.lossPaise, 0);
   // Fill missing days so the chart has a bar for each day.
   const byDay = [];
   const seen = new Map(days.map((d) => [d._id, d]));
@@ -1157,7 +1166,10 @@ billingRoutes.get('/reports', wrap(async (req, res) => {
     averageBillPaise: summary.billCount ? Math.round(summary.salesPaise / summary.billCount) : 0,
     expensesPaise,
     expensesByCategory: expenses.map((x) => ({ category: x._id, paise: Math.round(x.rupees * 100) })),
-    netProfitPaise: summary.grossProfitPaise - expensesPaise,
+    // Broken stock: part of the loss in net profit
+    damagedPaise,
+    damagedItems: damaged.slice(0, 20).map((x) => ({ key: String(x._id.id), name: x.name, unit: x._id.unit || 'pcs', qty: roundQty(x.qty), lossPaise: x.costKnown ? x.lossPaise : null })),
+    netProfitPaise: summary.grossProfitPaise - damagedPaise - expensesPaise,
     collectedPaise: collected[0]?.paise ?? 0,
     byDay,
     topProducts: top.map((p) => ({

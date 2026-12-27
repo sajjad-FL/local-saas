@@ -221,7 +221,7 @@ export default function ShopReports() {
                 <span className={`rpt-vs${diff < 0 ? ' down' : ''}`}>{diff < 0 ? <TrendingDownIcon size={16} /> : <TrendingUpIcon size={16} />}{rs(Math.abs(diff))} {diff < 0 ? 'less' : 'more'} than {period === 'today' ? 'yesterday' : 'the day before'}</span>
               )}
             </Figure>
-            <Figure icon={WalletIcon} tone="spent" label="Money spent" value={r.cogsPaise + r.expensesPaise} sub={r.expensesPaise > 0 ? `${cap(profile.items)} ${rs(r.cogsPaise)} + other expenses ${rs(r.expensesPaise)}` : r.cogsPaise === 0 && r.uncostedSalesPaise > 0 ? 'Cost price not added yet' : `To make or buy the ${profile.items}`} />
+            <Figure icon={WalletIcon} tone="spent" label="Money spent" value={r.cogsPaise + (r.damagedPaise ?? 0) + r.expensesPaise} sub={r.expensesPaise > 0 || r.damagedPaise > 0 ? [`${cap(profile.items)} ${rs(r.cogsPaise)}`, r.damagedPaise > 0 && `broken ${rs(r.damagedPaise)}`, r.expensesPaise > 0 && `other expenses ${rs(r.expensesPaise)}`].filter(Boolean).join(' + ') : r.cogsPaise === 0 && r.uncostedSalesPaise > 0 ? 'Cost price not added yet' : `To make or buy the ${profile.items}`} />
             <Figure icon={r.netProfitPaise < 0 ? TrendingDownIcon : TrendingUpIcon} tone={r.netProfitPaise < 0 ? 'loss' : 'green'} label={r.netProfitPaise < 0 ? 'Your loss' : 'Your profit'} value={Math.abs(r.netProfitPaise)} sub={r.uncostedSalesPaise > 0 ? `${rs(r.uncostedSalesPaise)} of sale not counted` : 'What you earned'} />
           </div>
 
@@ -262,6 +262,7 @@ export default function ShopReports() {
                 <Head icon={ScalesIcon}>How profit is counted</Head>
                 <Line label="Total sale">{rs(r.salesPaise)}</Line>
                 <Line label={`Cost of ${profile.items}`}>{r.cogsPaise ? `−${rs(r.cogsPaise)}` : rs(0)}</Line>
+                {r.damagedPaise > 0 && <Line label="Broken / damaged">−{rs(r.damagedPaise)}</Line>}
                 {r.expensesByCategory.map((x) => <Line key={x.category} label={cap(x.category)}>−{rs(x.paise)}</Line>)}
                 <Line label={r.netProfitPaise < 0 ? 'Your loss' : 'Your profit'} cls={`profit${r.netProfitPaise < 0 ? ' loss' : ''}`}>{rs(r.netProfitPaise)}</Line>
                 {/* a bill keeps the cost price from the day it was made, so adding one now helps the next sales only */}
@@ -276,6 +277,12 @@ export default function ShopReports() {
                 )}
                 <ExpenseButton className="btn-secondary rpt-expense"><PlusIcon size={16} /> Add expense</ExpenseButton>
               </section>
+              {r.damagedItems?.length > 0 && (
+                <section className="rpt-card">
+                  <Head icon={AlertCircleIcon}>Broken / damaged</Head>
+                  {r.damagedItems.map((x) => <Line key={`${x.key} ${x.unit}`} label={`${x.name} · ${qtyLabel(x.qty, x.unit)}`}>{x.lossPaise != null ? `−${rs(x.lossPaise)}` : 'No cost price'}</Line>)}
+                </section>
+              )}
               {/* a restaurant isn't asked how the customer paid, so only its returns and discounts are left to show */}
               {(profile.menu ? r.returnsPaise > 0 || r.discountPaise > 0 : r.billCount > 0 || r.collectedPaise > 0) && (
                 <section className="rpt-card">

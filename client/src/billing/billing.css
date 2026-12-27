@@ -80,6 +80,8 @@ main:has(.qv-pos), main:has(.qv-billpage) { max-width: none; }
 .qv-price-btn:hover:not(:disabled) { background: transparent !important; color: var(--primary) !important; }
 .qv-inline { width: 80px; height: 24px; padding: 0 6px; font-size: 12px; }
 .qv-pack { height: 24px; padding: 0 4px; font-size: 12px; max-width: 150px; }
+.qv-in-pack { display: block; height: 28px; width: 130px; margin: 5px 0 0 auto; }
+.qv-in-units { display: block; margin-top: 4px; }
 .qv-step { display: flex; align-items: center; border: 1px solid var(--line-strong); border-radius: 8px; height: 32px; flex: none; }
 [data-theme="dark"] .qv-step { border-color: var(--border); }
 .qv-step button { background: transparent; color: var(--primary); border: 0; min-height: 30px; width: 26px; padding: 0; font-size: 16px; font-weight: 700; }
