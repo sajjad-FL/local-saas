@@ -276,7 +276,6 @@ const STORE_FIELDS = [
   ['mapsUrl', 'Google Maps link', 'maps.app.goo.gl/…', 'For the Directions button'],
   ['instagram', 'Instagram', '@yourshop or link'],
   ['facebook', 'Facebook', 'Page name or link'],
-  ['whatsapp', 'WhatsApp number', '10-digit number'],
   ['phone', 'Call number', '10-digit number'],
   ['youtube', 'YouTube', 'Channel link'],
   ['website', 'Website', 'yourshop.com'],
@@ -336,6 +335,7 @@ function StoreQrCard({ isOwner }) {
               <input value={form[f] || ''} placeholder={placeholder} onChange={(e) => { setForm({ ...form, [f]: e.target.value }); save.reset(); }} />
             </Field>
           ))}
+          <p className="st-dim" style={{ margin: 0 }}>WhatsApp on your page uses the phone number you log in with.</p>
           {save.error && <p className="error small" role="alert" style={{ margin: 0 }}>{save.error.message}</p>}
           <div className="en-actions">
             <span style={{ flex: 1 }} />

@@ -691,7 +691,6 @@ const STORE_MAIN = [
   ['googleReviewUrl', 'Google review link', 'g.page/r/…', 'url'],
   ['instagram', 'Instagram', '@yourshop or link', 'social'],
   ['facebook', 'Facebook', 'Page name or link', 'social'],
-  ['whatsapp', 'WhatsApp number', '10-digit number', 'phone'],
   ['email', 'Email', 'shop@example.com', 'email'],
   ['mapsUrl', 'Google Maps link', 'maps.app.goo.gl/…', 'url'],
 ];
@@ -774,13 +773,14 @@ function StoreQrDialog({ biz, enabling, onClose, onDone }) {
             <p className="small muted" style={{ marginTop: 0 }}>
               {enabling ? 'Add the shop’s links. Saving switches the add-on on and gives you the QR to send the owner. ' : ''}
               All fields are optional; the page shows a button for each one filled. The owner sees and can change these in Settings.
+              WhatsApp uses the owner’s phone{biz.owner?.phone ? `, ${biz.owner.phone}` : ''}.
             </p>
             <div className="admin-store-grid">
               {(more ? storeFields : STORE_MAIN).map(([f, label, placeholder]) => (
                 <label key={f} className="field">
                   <span className="input-label">{label}</span>
                   <input value={form[f] || ''} placeholder={placeholder} aria-invalid={!!errors[f]}
-                    inputMode={f === 'whatsapp' || f === 'phone' ? 'tel' : f === 'email' ? 'email' : undefined}
+                    inputMode={f === 'phone' ? 'tel' : f === 'email' ? 'email' : undefined}
                     type={f === 'email' ? 'email' : 'text'} autoComplete="off"
                     onChange={(e) => { setForm({ ...form, [f]: e.target.value }); save.reset(); }} />
                   {errors[f] && <span className="field-error">{errors[f]}</span>}

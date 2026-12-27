@@ -64,7 +64,8 @@ export function posterSvg({ name, url, links = {} }) {
     for (let x = 0; x < modules.size; x += 1) if (modules.get(y, x)) dots += `M${x + 4} ${y + 4}h1v1h-1z`;
   }
 
-  const shown = LINKS.filter(([f]) => links[f]).slice(0, 4);
+  // WhatsApp is always on the shop page: it uses the owner's own phone, not a typed-in link.
+  const shown = LINKS.filter(([f]) => f === 'whatsapp' || links[f]).slice(0, 4);
   const step = shown.length > 3 ? 200 : 230;
   const icons = shown.map(([, label, bg, art], i) => {
     const x = W / 2 + (i - (shown.length - 1) / 2) * step;

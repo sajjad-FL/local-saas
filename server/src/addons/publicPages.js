@@ -42,9 +42,9 @@ const prettyPhone = (d) => (d.length === 12 && d.startsWith('91') ? `+91 ${d.sli
 // Digits with the country code, as wa.me and tel: want them (a bare 10-digit number is Indian).
 const intlDigits = (raw) => { const d = String(raw || '').replace(/\D/g, ''); return d.length === 10 ? `91${d}` : d; };
 
-// The number a certificate shows: the owner's login number, so it follows them when the admin
+// The number the shop page's WhatsApp and a certificate show: the owner's login number, so it follows them when the admin
 // changes it. Only a business with no owner falls back to the Store QR WhatsApp / phone.
-async function certificateContact(biz) {
+async function shopContact(biz) {
   const s = biz.storePage || {};
   const login = biz.ownerId ? (await User.findById(biz.ownerId).select('phone').lean())?.phone || '' : '';
   return {
@@ -143,7 +143,7 @@ const row = (href, icon, title, sub, newTab = true) => `
         <span class="ic">${icon}</span><span class="txt"><b>${e(title)}</b><small>${e(sub)}</small></span>${newTab ? `<span class="ne">${ICON.arrow()}</span>` : ''}
       </a>`;
 
-export function storePageHtml(biz, products) {
+export function storePageHtml(biz, products, whatsapp) {
   const s = biz.storePage || {};
   const name = biz.name;
 
@@ -156,7 +156,7 @@ export function storePageHtml(biz, products) {
 
   // Two or three quick actions sit side by side; a single one joins the contact list below.
   const actions = [
-    s.whatsapp && [chatUrl(s.whatsapp, name), ICON.whatsapp(), 'WhatsApp', prettyPhone(s.whatsapp), true],
+    whatsapp && [chatUrl(whatsapp, name), ICON.whatsapp(), 'WhatsApp', prettyPhone(whatsapp), true],
     s.phone && [`tel:+${s.phone}`, ICON.phone(), 'Call', prettyPhone(s.phone), false],
     s.mapsUrl && [s.mapsUrl, ICON.pin(), 'Directions', 'Open the map', true],
   ].filter(Boolean);
@@ -245,7 +245,7 @@ publicPages.get(['/store/:slug', '/api/store/:slug'], wrap(async (req, res) => {
   const products = live(biz, 'productQr')
     ? await ElqivoProduct.find({ businessId: biz._id }).sort({ createdAt: -1 }).limit(12)
     : [];
-  res.type('html').send(storePageHtml(biz, products));
+  res.type('html').send(storePageHtml(biz, products, (await shopContact(biz)).whatsapp));
 }));
 
 // Certificate page matching the Rahul Textile mobile verification mock
@@ -309,7 +309,7 @@ async function productPage(res, product) {
   const clothBadge = product.clothType === 'Silk' ? 'Pure Silk' : (product.categoryLabel || product.clothType || 'Textile');
   const clothType = product.categoryLabel || product.clothType || '—';
   // Tapping the number opens a WhatsApp chat with the shop; the small button calls it.
-  const contact = await certificateContact(biz);
+  const contact = await shopContact(biz);
   const phone = contact.whatsapp ? prettyPhone(contact.whatsapp) : '';
   const waText = `Hi ${biz.name}, I scanned the certificate for ${product.name} (Serial ${product.qrCode}).`;
   const phoneHref = contact.whatsapp ? `https://wa.me/${contact.whatsapp}?text=${encodeURIComponent(waText)}` : '';
@@ -419,7 +419,7 @@ export async function certificateData(qrCode) {
   const biz = product && await Business.findById(product.businessId);
   if (!live(biz, 'productQr')) return null;
   const s = biz.storePage || {};
-  const contact = await certificateContact(biz);
+  const contact = await shopContact(biz);
   return {
     productName: product.name,
     qrCode: product.qrCode,
