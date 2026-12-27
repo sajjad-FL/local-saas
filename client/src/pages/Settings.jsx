@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import QRCode from 'qrcode';
 import { api, userId, download, rupees } from '../api.js';
 import { toast } from '../toast.jsx';
+import { downloadPoster, downloadQr, posterSvg, printPoster } from '../storePoster.js';
 import { COLORS, useBiz, useTheme } from '../contexts.js';
 import { isBillingShop, usesAttendance, words } from '../wording.js';
 import {
@@ -288,35 +289,18 @@ function StoreQrCard({ isOwner }) {
   const key = ['store', biz._id];
   const { data, error: loadError } = useQuery({ queryKey: key, queryFn: () => api(`/businesses/${biz._id}/store`) });
   const [form, setForm] = useState(null); // null = not editing
-  const [svg, setSvg] = useState('');
   const [copied, setCopied] = useState(false);
   const url = data?.publicUrl || '';
   const filled = data ? STORE_FIELDS.filter(([f]) => data.storePage[f]).length : 0;
 
-  useEffect(() => {
-    if (!url) { setSvg(''); return; }
-    QRCode.toString(url, { type: 'svg', margin: 0, errorCorrectionLevel: 'M' }).then(setSvg).catch(() => setSvg(''));
-  }, [url]);
+  const shop = { name: biz.name, url, links: data?.storePage };
+  const poster = useMemo(() => (url ? `data:image/svg+xml,${encodeURIComponent(posterSvg({ name: biz.name, url, links: data.storePage }))}` : ''), [biz.name, url, data]);
 
   const save = useMutation({
     meta: { done: 'Links saved.' },
     mutationFn: (body) => api(`/businesses/${biz._id}/store`, { method: 'PUT', body }),
     onSuccess: (next) => { qc.setQueryData(key, next); setForm(null); },
   });
-
-  const downloadPng = async () => {
-    const png = await QRCode.toDataURL(url, { width: 1024, margin: 2, errorCorrectionLevel: 'M' });
-    const a = document.createElement('a');
-    a.href = png;
-    a.download = `${biz.name}-store-qr.png`;
-    a.click();
-  };
-  const printPoster = () => {
-    document.body.classList.add('printing-poster', 'printing-store');
-    const done = () => { document.body.classList.remove('printing-poster', 'printing-store'); window.removeEventListener('afterprint', done); };
-    window.addEventListener('afterprint', done);
-    window.print();
-  };
 
   return (
     <section className="st-card">
@@ -328,7 +312,7 @@ function StoreQrCard({ isOwner }) {
       {data && !form && (
         <>
           <div className="st-store">
-            {svg && <span className="st-store-qr" aria-label="QR code for your store page" dangerouslySetInnerHTML={{ __html: svg }} />}
+            <img className="store-poster-img" src={poster} alt="Your counter poster with the QR code" />
             <span className="st-store-text">
               <b>{filled ? `${filled} of ${STORE_FIELDS.length} details added` : 'Add your links to get started'}</b>
               <a href={url} target="_blank" rel="noreferrer" className="st-dim st-store-url">{url.replace(/^https?:\/\//, '')}</a>
@@ -338,16 +322,11 @@ function StoreQrCard({ isOwner }) {
             {isOwner && <button type="button" className="btn" onClick={() => setForm({ ...data.storePage })}><EditIcon size={14} /> {filled ? 'Edit links' : 'Add links'}</button>}
             <a className="btn btn-secondary" href={url} target="_blank" rel="noreferrer">Open page</a>
             <button type="button" className="btn-secondary" onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}><CopyIcon size={14} /> {copied ? 'Copied' : 'Copy link'}</button>
-            <button type="button" className="btn-secondary" disabled={!svg} onClick={downloadPng}><DownloadIcon size={14} /> QR image</button>
-            <button type="button" className="btn-secondary" disabled={!svg} onClick={printPoster}><PrinterIcon size={14} /> Print poster</button>
+            <button type="button" className="btn-secondary" onClick={() => downloadPoster(shop).catch((e) => toast.error(e.message))}><DownloadIcon size={14} /> Poster</button>
+            <button type="button" className="btn-secondary" onClick={() => printPoster(shop) || toast.error('Allow pop-ups for this site to print.')}><PrinterIcon size={14} /> Print / PDF</button>
+            <button type="button" className="btn-secondary" onClick={() => downloadQr(shop)}><DownloadIcon size={14} /> QR only</button>
           </div>
           {!isOwner && <p className="st-dim" style={{ margin: '0 18px 14px' }}>Only the owner can change these links.</p>}
-          <div className="qr-poster store-poster" aria-hidden="true">
-            <h1>{biz.name}</h1>
-            <p className="qr-poster-sub">Scan to review us &amp; follow us</p>
-            <div className="qr-poster-code" dangerouslySetInnerHTML={{ __html: svg }} />
-            <p>Google review · Instagram · Facebook · WhatsApp — all in one place.</p>
-          </div>
         </>
       )}
       {form && (

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import QRCode from 'qrcode';
+import { downloadPoster, downloadQr, posterSvg, printPoster } from '../storePoster.js';
 import { Link, matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -724,7 +724,6 @@ function StoreQrDialog({ biz, enabling, onClose, onDone }) {
   const { data, error: loadError } = useQuery({ queryKey: key, queryFn: () => api(`/admin/businesses/${biz._id}/store`) });
   const [form, setForm] = useState(null); // null = showing the QR
   const [more, setMore] = useState(false);
-  const [svg, setSvg] = useState('');
   const [copied, setCopied] = useState(false);
   const url = data?.publicUrl || '';
   const filled = data ? storeFields.filter(([f]) => data.storePage[f]).length : 0;
@@ -737,10 +736,8 @@ function StoreQrDialog({ biz, enabling, onClose, onDone }) {
     }
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (!url) { setSvg(''); return; }
-    QRCode.toString(url, { type: 'svg', margin: 0, errorCorrectionLevel: 'M' }).then(setSvg).catch(() => setSvg(''));
-  }, [url]);
+  const shop = { name: biz.name, url, links: data?.storePage };
+  const poster = useMemo(() => (url ? `data:image/svg+xml,${encodeURIComponent(posterSvg({ name: biz.name, url, links: data.storePage }))}` : ''), [biz.name, url, data]);
 
   const errors = form ? Object.fromEntries(storeFields.map(([f, , , kind]) => [f, storeFieldError(kind, form[f])]).filter(([, e]) => e)) : {};
   const save = useMutation({
@@ -753,29 +750,6 @@ function StoreQrDialog({ biz, enabling, onClose, onDone }) {
     },
   });
 
-  const fileName = `${biz.name}-store-qr`.replace(/[^\w-]+/g, '-');
-  const downloadPng = async () => {
-    const png = await QRCode.toDataURL(url, { width: 1024, margin: 2, errorCorrectionLevel: 'M' });
-    const a = document.createElement('a');
-    a.href = png;
-    a.download = `${fileName}.png`;
-    a.click();
-  };
-  // A one-page poster in its own window: Print, or "Save as PDF" in the print dialog
-  const printPoster = () => {
-    const w = window.open('', '_blank', 'width=720,height=900');
-    if (!w) return;
-    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    w.document.write(`<!doctype html><html><head><title>${esc(fileName)}</title><style>
-      @page { size: A5; margin: 14mm; } body { font-family: system-ui, sans-serif; text-align: center; color: #1c1917; margin: 0; padding: 24px; }
-      h1 { font-size: 30px; margin: 0 0 6px; } .sub { font-size: 18px; color: #57534e; margin: 0 0 22px; }
-      .qr { width: 300px; height: 300px; margin: 0 auto 22px; } .qr svg { width: 100%; height: 100%; }
-      .foot { font-size: 14px; color: #57534e; } .url { font-size: 11px; color: #a8a29e; margin-top: 14px; word-break: break-all; }
-    </style></head><body><h1>${esc(biz.name)}</h1><p class="sub">Scan to review us &amp; follow us</p><div class="qr">${svg}</div>
-    <p class="foot">Google review · Instagram · Facebook · WhatsApp — all in one place.</p><p class="url">${esc(url)}</p>
-    <script>window.onload = () => { window.focus(); window.print(); };<\/script></body></html>`);
-    w.document.close();
-  };
   const ownerMsg = biz.owner
     ? `Hi ${biz.owner.name || ''}, your Store QR page for ${biz.name} is ready: ${url}\nPrint the QR and keep it at your counter. Customers scan it to leave a Google review, follow you on Instagram and Facebook, and message you on WhatsApp. You can change the links any time in Settings → Store QR.`
     : '';
@@ -827,7 +801,7 @@ function StoreQrDialog({ biz, enabling, onClose, onDone }) {
         {data && !form && (
           <>
             <div className="admin-store-qr">
-              {svg ? <span className="admin-store-code" aria-label="QR code for the store page" dangerouslySetInnerHTML={{ __html: svg }} /> : <span className="admin-store-code" />}
+              <img className="store-poster-img" src={poster} alt={`Poster with the QR code for ${biz.name}`} />
               <div className="admin-store-side">
                 <b>{filled ? `${filled} of ${storeFields.length} links added` : 'No links yet'}</b>
                 <a href={url} target="_blank" rel="noreferrer" className="admin-store-url">{url.replace(/^https?:\/\//, '')}</a>
@@ -842,8 +816,9 @@ function StoreQrDialog({ biz, enabling, onClose, onDone }) {
               </div>
             )}
             <div className="admin-store-actions">
-              <button type="button" className="btn" disabled={!svg} onClick={downloadPng}><DownloadIcon size={14} /> PNG</button>
-              <button type="button" className="btn-secondary" disabled={!svg} onClick={printPoster}><PrinterIcon size={14} /> Print / PDF</button>
+              <button type="button" className="btn" onClick={() => downloadPoster(shop).catch((e) => toast.error(e.message))}><DownloadIcon size={14} /> Poster</button>
+              <button type="button" className="btn-secondary" onClick={() => printPoster(shop) || toast.error('Allow pop-ups for this site to print.')}><PrinterIcon size={14} /> Print / PDF</button>
+              <button type="button" className="btn-secondary" onClick={() => downloadQr(shop)}><DownloadIcon size={14} /> QR only</button>
               <button type="button" className="btn-secondary" onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}><CopyIcon size={14} /> {copied ? 'Copied' : 'Copy link'}</button>
               <a className="btn btn-secondary" href={url} target="_blank" rel="noreferrer"><LinkIcon size={14} /> Open page</a>
               {biz.owner && <a className="btn btn-secondary admin-store-wa" href={waLink(biz.owner.phone, ownerMsg)} target="_blank" rel="noreferrer"><WhatsAppIcon size={15} /> Send to owner</a>}
