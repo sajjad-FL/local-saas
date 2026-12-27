@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useBiz } from '../../contexts.js';
 import { toast } from '../../toast.jsx';
 import { SearchIcon, Loader } from '../../ui.jsx';
-import { shopApi, formatRupees, parseRupeesInput, perUnit, packLabel, searchProducts, shopProfile } from '../../billing/lib.js';
+import { shopApi, formatRupees, parseRupeesInput, perUnit, packLabel, searchProducts, shopProfile, followRates } from '../../billing/lib.js';
 import { useShopSettings, useShopProducts, PageHead, Empty } from '../../billing/parts.jsx';
 import '../../billing/billing.css';
 
@@ -18,7 +18,8 @@ export default function Rates() {
   const { data: products, isLoading } = useShopProducts(biz._id);
   const profile = shopProfile(settings?.shopKind);
   const [q, setQ] = useState('');
-  const [edits, setEdits] = useState({}); // "id" | "id#pack" | "id~w" -> text
+  const [typed, setTyped] = useState({}); // "id" | "id#pack" | "id~w" -> text
+  const [follow, setFollow] = useState(true); // changing the price of one moves its packs too
   const [saving, setSaving] = useState(false);
   const trade = settings?.wholesaleEnabled;
 
@@ -27,16 +28,26 @@ export default function Rates() {
     return q.trim() ? searchProducts(list, q, 500) : list;
   }, [products, q]);
 
+  const hasPacks = (products ?? []).some((p) => p.packs.length);
+  // What is typed, plus the packs that move with it; only real changes count.
+  const edits = useMemo(() => {
+    const out = {};
+    const ids = new Set(Object.keys(typed).map((k) => k.replace(/~w$/, '').split('#')[0]));
+    for (const p of products ?? []) {
+      if (!ids.has(p.id)) continue;
+      const all = { ...(follow ? followRates(p, typed) : {}), ...Object.fromEntries(Object.entries(typed).filter(([k]) => k.startsWith(p.id))) };
+      const now = { [p.id]: p.pricePaise, [`${p.id}~w`]: p.wholesalePricePaise };
+      for (const k of p.packs) { now[`${p.id}#${k.name}`] = k.pricePaise; now[`${p.id}#${k.name}~w`] = k.wholesalePricePaise; }
+      for (const [k, text] of Object.entries(all)) if (k in now && text !== r(now[k])) out[k] = text;
+    }
+    return out;
+  }, [typed, follow, products]);
   const changed = Object.keys(edits).length;
   const cell = (key, paise, label) => (
     <input
       className={`qv-cell-in${edits[key] !== undefined ? ' changed' : ''}`}
-      value={edits[key] ?? r(paise)}
-      onChange={(e) => setEdits((x) => {
-        const next = { ...x };
-        if (e.target.value === r(paise)) delete next[key]; else next[key] = e.target.value;
-        return next;
-      })}
+      value={typed[key] ?? edits[key] ?? r(paise)}
+      onChange={(e) => setTyped((x) => ({ ...x, [key]: e.target.value }))}
       inputMode="decimal"
       aria-label={label}
     />
@@ -62,7 +73,7 @@ export default function Rates() {
     try {
       const res = await shopApi(biz._id, '/products/rates', { method: 'POST', body: { items: [...byId.values()] } });
       queryClient.invalidateQueries({ queryKey: ['qv-products', biz._id] });
-      setEdits({});
+      setTyped({});
       toast(`New prices saved for ${res.items.length} ${res.items.length === 1 ? profile.item : profile.items}.`);
     } catch (x) {
       toast.error(x.message);
@@ -83,6 +94,11 @@ export default function Rates() {
         <SearchIcon size={16} />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Find a ${profile.item}`} aria-label="Find" />
       </label>
+      {hasPacks && (
+        <label className="qv-check">
+          <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> When I change the price of one, change its packs (tray, box…) by the same share
+        </label>
+      )}
       {!rows.length ? <Empty title={`No ${profile.items}`} /> : (
         <div className="card qv-table-wrap">
           <table className="qv-table plain qv-edit-table">

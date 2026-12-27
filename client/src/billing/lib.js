@@ -143,6 +143,33 @@ export function packLabel(pack, unit) {
   return `${pack.name} of ${size}${unit === 'pcs' ? '' : ` ${unit}`}`;
 }
 
+/**
+ * Today's rates: the price of one was changed, so its tray, dozen and peti move by the same share
+ * (₹7 → ₹7.70 is 10% more, so a ₹195 tray becomes ₹215). Retail and wholesale move separately.
+ * typed: prices the person typed, "id" | "id#pack", with "~w" for wholesale. A pack typed by hand is left alone.
+ */
+export function followRates(p, typed) {
+  const out = {};
+  for (const w of ['', '~w']) {
+    const old = w ? p.wholesalePricePaise : p.pricePaise;
+    const now = parseRupeesInput(typed[p.id + w]);
+    if (!(old > 0) || !(now > 0) || Math.round(now * 100) === old) continue;
+    for (const k of p.packs) {
+      const was = w ? k.wholesalePricePaise : k.pricePaise;
+      const key = `${p.id}#${k.name}${w}`;
+      if (!(was > 0) || typed[key] !== undefined) continue;
+      const next = (was * now * 100) / old;
+      const step = next >= 5000 ? 100 : 10; // whole rupees from ₹50, else 10 paise
+      const paise = Math.max(step, Math.round(next / step) * step);
+      if (paise !== was) out[key] = String(paise / 100);
+    }
+  }
+  return out;
+}
+
+/** What broken stock is called: eggs break, other goods are damaged. */
+export const damageWord = (shopKind, unit) => (shopKind === 'eggs' && unit === 'pcs' ? 'Broken' : 'Damaged');
+
 /** Why a product can't go in the cart. */
 export function stockMessage(product, left) {
   if (product.stockQty <= 0) return product.neverStocked ? `${product.name}: no stock yet. Add stock to sell it.` : `${product.name} is out of stock.`;

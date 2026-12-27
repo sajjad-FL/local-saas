@@ -4,7 +4,7 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { InventoryProduct, InventoryStockMove, InventoryTombstone, GST_RATES, MAX_PACKS, PRODUCT_KINDS, UNITS } from './models.js';
-import { GOODS, LIST_SELECT, MARK_STOCKED, STOCKED, escapeRegex, listItem, logStock, roundQty, sellFields } from './stock.js';
+import { GOODS, LIST_SELECT, MARK_STOCKED, STOCKED, damageLoss, escapeRegex, listItem, logStock, roundQty, sellFields } from './stock.js';
 import { barcodeVariants, lookupPublicBarcode, normalizeBarcode } from './barcode.js';
 import { createPresignedUpload, deleteStoredPhotos, finalizeStoredPhoto, publicUrlFor, uploadObject } from './r2.js';
 import { bad, requireAddon, wrap } from './common.js';
@@ -387,17 +387,19 @@ inventoryRoutes.delete('/products/:id', wrap(async (req, res) => {
   if (!product) return res.status(404).json({ error: 'Product not found' });
   await product.deleteOne();
   await InventoryTombstone.create({ businessId: bizId(req), kind: 'product', refId: product._id });
-  await InventoryStockMove.deleteMany({ productId: product._id });
+  await InventoryStockMove.deleteMany({ productId: product._id, reason: { $ne: 'damaged' } }); // broken stock stays in the reports
   if (product.imageUrl) await deleteStoredPhotos([product.imageUrl], photoOwner(req));
   res.json({ ok: true });
 }));
 
-// { delta: +n | -n, reason?: 'stock_in' | 'correction', note? }. Atomic: two phones
+// { delta: +n | -n, reason?: 'stock_in' | 'correction' | 'damaged', note? }. damaged: broken, thrown away;
+// its cost is a loss in the reports. Atomic: two phones
 // adjusting at once can't push stock below 0.
 inventoryRoutes.post('/products/:id/stock', wrap(async (req, res) => {
   const delta = req.body?.delta;
   if (typeof delta !== 'number' || !Number.isFinite(delta) || delta === 0) return res.status(400).json({ error: 'delta must be a number other than 0' });
-  const reason = req.body?.reason === 'stock_in' ? 'stock_in' : 'correction';
+  const reason = ['stock_in', 'damaged'].includes(req.body?.reason) ? req.body.reason : 'correction';
+  if (reason === 'damaged' && delta > 0) return res.status(400).json({ error: 'Broken stock is taken away: delta must be below 0' });
   const note = optText(req.body?.note, 'note') ?? undefined;
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Product not found' });
   const current = await InventoryProduct.findOne({ _id: req.params.id, businessId: bizId(req) }, 'unit kind tracksBatches');
@@ -445,7 +447,31 @@ inventoryRoutes.post('/products/:id/stock', wrap(async (req, res) => {
     { new: true },
   );
   if (!product) return res.status(400).json({ error: 'Stock cannot go below 0' });
-  await logStock(req, [{ productId: product._id, delta: roundQty(delta), after: product.stockQty, reason, note }]);
+  await logStock(req, [{
+    productId: product._id, delta: roundQty(delta), after: product.stockQty, reason, note,
+    ...(reason === 'damaged' ? damageLoss(product, -delta, product.costPaise) : {}),
+  }]);
+  res.json({ product: serializeInventoryProduct(product) });
+}));
+
+// A broken-stock entry made by mistake: the stock comes back and the loss goes. Works once.
+inventoryRoutes.post('/products/:id/stock/:moveId/undo', wrap(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id) || !mongoose.isValidObjectId(req.params.moveId)) throw bad(404, 'Entry not found');
+  const current = await InventoryProduct.findOne({ _id: req.params.id, businessId: bizId(req) }, 'kind tracksBatches');
+  if (!current) throw bad(404, 'Product not found');
+  if (current.kind === 'service' || current.tracksBatches) throw bad(400, 'This entry can no longer be undone: correct the count instead');
+  const move = await InventoryStockMove.findOneAndUpdate(
+    { _id: req.params.moveId, productId: current._id, businessId: bizId(req), reason: 'damaged', billId: null, undoneAt: null },
+    { $set: { undoneAt: new Date() } },
+  );
+  if (!move) throw bad(400, 'This entry was already undone');
+  const product = await InventoryProduct.findOneAndUpdate(
+    { _id: current._id, businessId: bizId(req) },
+    [{ $set: { stockQty: { $round: [{ $add: ['$stockQty', -move.delta] }, 3] }, updatedAt: '$$NOW' } }, MARK_STOCKED],
+    { new: true },
+  );
+  if (!product) throw bad(404, 'Product not found');
+  await logStock(req, [{ productId: product._id, delta: -move.delta, after: product.stockQty, reason: 'correction', note: 'Broken entry undone' }]);
   res.json({ product: serializeInventoryProduct(product) });
 }));
 
@@ -606,6 +632,7 @@ inventoryRoutes.get('/products/:id/history', wrap(async (req, res) => {
     items: page.map((m) => ({
       id: String(m._id), delta: m.delta, after: m.after ?? null, reason: m.reason, billId: m.billId ? String(m.billId) : null,
       billNo: m.billNo ?? null, note: m.note ?? null, byName: m.byName ?? null, at: m.createdAt,
+      ...(m.reason === 'damaged' ? { lossPaise: m.lossPaise ?? null, undone: !!m.undoneAt } : {}),
     })),
     nextBefore: rows.length > 50 ? page[page.length - 1].createdAt : null,
   });

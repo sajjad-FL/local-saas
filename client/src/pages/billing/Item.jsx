@@ -6,7 +6,7 @@ import { toast } from '../../toast.jsx';
 import { confirmAction } from '../../confirm.jsx';
 import { Loader, EditIcon, PrinterIcon, TrashIcon, PlusIcon, ChevronIcon, TagIcon, BoxIcon, BarChartIcon, ScanBarcodeIcon } from '../../ui.jsx';
 import {
-  shopApi, qs, formatRupees, qtyLabel, perUnit, packLabel, isService, isExpiredIso, expiryLabel, shopProfile, barcodeSvg, formatWhen, parseRupeesInput, stockState,
+  shopApi, qs, formatRupees, qtyLabel, perUnit, packLabel, isService, isExpiredIso, expiryLabel, shopProfile, barcodeSvg, formatWhen, parseRupeesInput, stockState, damageWord, roundQty,
 } from '../../billing/lib.js';
 import { useShopSettings, Modal, Seg, Field, canManage } from '../../billing/parts.jsx';
 import '../../billing/billing.css';
@@ -41,7 +41,7 @@ const Head = ({ icon: Icon, children }) => <h2 className="itm-h"><span><Icon siz
 
 const REASON = {
   opening: 'Opening stock', sale: 'Sold', return: 'Returned by customer', cancel: 'Bill cancelled', stock_in: 'Stock in',
-  correction: 'Correction', expired: 'Expired', supplier_return: 'Sent back to supplier',
+  correction: 'Correction', expired: 'Expired', supplier_return: 'Sent back to supplier', damaged: 'Broken / damaged',
 };
 
 /** One item: price, stock, packs, batches, and why the count is what it is. */
@@ -59,6 +59,8 @@ export default function Item() {
     getNextPageParam: (last) => last.nextBefore ?? undefined,
   });
   const [adjust, setAdjust] = useState(null); // { batch? }
+  const [breaking, setBreaking] = useState(false);
+  const [undoing, setUndoing] = useState(false);
 
   if (error) return <div className="qv-empty card"><h2>Could not open this item</h2><p>{error.message}</p><Link className="btn" to="/billing/stock">Stock</Link></div>;
   if (!product || !settings) return <Loader label="Opening" />;
@@ -77,6 +79,29 @@ export default function Item() {
     queryClient.invalidateQueries({ queryKey: ['qv-products', biz._id] });
     queryClient.invalidateQueries({ queryKey: ['qv-history', biz._id, id] });
   };
+
+  // Broken stock counts as a loss in Shop reports, so those numbers are old now.
+  const lossChanged = () => queryClient.invalidateQueries({ queryKey: ['qv-report', biz._id] });
+
+  async function undoBroken(m) {
+    const ok = await confirmAction({
+      title: 'Undo this entry?',
+      message: `${qtyLabel(-m.delta, product.unit)} ${product.name} go back into stock, and the loss is taken off your reports.`,
+      confirmText: 'Undo',
+    });
+    if (!ok) return;
+    setUndoing(true);
+    try {
+      const res = await shopApi(biz._id, `/products/${product.id}/stock/${m.id}/undo`, { method: 'POST', body: {} });
+      changed(res.product);
+      lossChanged();
+      toast(`Undone. Now ${qtyLabel(res.product.stockQty, product.unit)} in stock.`);
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setUndoing(false);
+    }
+  }
 
   async function onDelete() {
     const ok = await confirmAction({
@@ -120,6 +145,7 @@ export default function Item() {
         <div className="itm-actions">
           <Link to={`/billing/stock/labels?id=${product.id}`} className="btn-secondary"><PrinterIcon size={18} /> Labels</Link>
           {manage && <Link to={`/billing/stock/${product.id}/edit`} className="btn-secondary"><EditIcon size={18} /> Edit</Link>}
+          {!service && manage && !product.tracksBatches && product.stockQty > 0 && <button type="button" className="btn-secondary" onClick={() => setBreaking(true)}><TrashIcon size={18} /> {damageWord(settings.shopKind, product.unit)}</button>}
           {!service && <button type="button" className="btn qv-gold" onClick={() => setAdjust({})}><PlusIcon size={18} /> Change stock</button>}
         </div>
       </div>
@@ -186,6 +212,12 @@ export default function Item() {
                         {REASON[m.reason] ?? m.reason}
                         {m.billId && <> · <Link to={`/billing/bills/${m.billId}`}>Bill {m.billNo}</Link></>}
                         {(m.note || m.byName) && <small>{[m.note, m.byName && `by ${m.byName}`].filter(Boolean).join(' · ')}</small>}
+                        {m.reason === 'damaged' && (
+                          <small>
+                            {m.undone ? 'Undone' : m.lossPaise != null ? `Loss ${formatRupees(m.lossPaise)}` : 'No cost price, so no loss counted'}
+                            {!m.undone && !m.billId && manage && !product.tracksBatches && <> · <button type="button" className="btn-link" disabled={undoing} onClick={() => void undoBroken(m)}>Undo</button></>}
+                          </small>
+                        )}
                       </td>
                       <td className="n"><span className={`itm-delta ${m.delta > 0 ? 'up' : 'down'}`}>{m.delta > 0 ? '+' : '−'}{qtyLabel(Math.abs(m.delta), product.unit)}</span></td>
                       <td className="n">{m.after != null ? qtyLabel(m.after, product.unit) : ''}</td>
@@ -226,6 +258,15 @@ export default function Item() {
         </aside>
       </div>
 
+      {breaking && (
+        <BrokenStock
+          biz={biz}
+          product={product}
+          word={damageWord(settings.shopKind, product.unit)}
+          onClose={() => setBreaking(false)}
+          onDone={(p, text) => { changed(p); lossChanged(); setBreaking(false); toast(text); }}
+        />
+      )}
       {adjust && (
         <AdjustStock
           biz={biz}
@@ -236,6 +277,60 @@ export default function Item() {
         />
       )}
     </div>
+  );
+}
+
+/** Broken eggs, damaged goods: how many (loose or in trays), and what they cost the shop. */
+function BrokenStock({ biz, product, word, onClose, onDone }) {
+  const [qty, setQty] = useState('');
+  const [pack, setPack] = useState('');
+  const [note, setNote] = useState('');
+  const [err, setErr] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const size = (pack && product.packs.find((k) => k.name === pack)?.size) || 1;
+  const units = roundQty((Number(qty) || 0) * size);
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!(units > 0)) return setErr('Enter how many.');
+    if (product.unit === 'pcs' && !Number.isInteger(units)) return setErr('Use a whole number.');
+    if (units > product.stockQty) return setErr(`Only ${qtyLabel(product.stockQty, product.unit)} in stock.`);
+    setSaving(true);
+    setErr(null);
+    try {
+      const res = await shopApi(biz._id, `/products/${product.id}/stock`, { method: 'POST', body: { delta: -units, reason: 'damaged', note: note.trim() || undefined } });
+      onDone(res.product, `${qtyLabel(units, product.unit)} taken off. Now ${qtyLabel(res.product.stockQty, product.unit)} in stock.`);
+    } catch (x) {
+      setErr(x.message);
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal onClose={onClose} label={word}>
+      <form className="qv-form" onSubmit={submit}>
+        <h3>{word}: {product.name}</h3>
+        <p className="qv-muted">{qtyLabel(product.stockQty, product.unit)} in stock now. What you enter is taken off, and its cost shows as a loss in Shop reports.</p>
+        {product.packs.length > 0 && (
+          <Field label="Count in">
+            <select value={pack} onChange={(e) => setPack(e.target.value)}>
+              <option value="">{product.unit === 'pcs' ? 'Pieces' : product.unit}</option>
+              {product.packs.map((k) => <option key={k.name} value={k.name}>{packLabel(k, product.unit)}</option>)}
+            </select>
+          </Field>
+        )}
+        <Field label={`How many${!pack && product.unit !== 'pcs' ? ` ${product.unit}` : ''}`}><input value={qty} onChange={(e) => setQty(e.target.value)} inputMode="decimal" autoFocus /></Field>
+        {units > 0 && (
+          <div className="qv-due">
+            <span>{pack ? `${qtyLabel(units, product.unit)} · ` : ''}Loss at cost</span>
+            <b>{product.costPaise != null ? formatRupees(Math.round(units * product.costPaise)) : 'Add a cost price first'}</b>
+          </div>
+        )}
+        <Field label="Note"><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" maxLength={200} /></Field>
+        {err && <div className="qv-error">{err}</div>}
+        <button type="submit" className="btn qv-big" disabled={saving}>{saving ? 'Saving…' : 'Take off stock'}</button>
+      </form>
+    </Modal>
   );
 }
 
