@@ -6932,16 +6932,11 @@ i.r { color: var(--red); }
 .fb-idea:hover { border-color: var(--primary); color: var(--primary); }
 .fb-idea:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
-/* Settings → Store QR add-on card, and its print poster (shares .qr-poster with the UPI one) */
+/* Settings → Store QR add-on card. The poster itself is drawn in storePoster.js. */
 .st-store { margin: 12px 18px; display: flex; align-items: center; gap: 16px; }
-.st-store-qr { width: 96px; height: 96px; flex: none; padding: 7px; box-sizing: border-box; border-radius: 12px; background: #FFFFFF; border: 1px solid var(--border); }
-.st-store-qr svg { width: 100%; height: 100%; display: block; }
+.store-poster-img { flex: none; width: 168px; aspect-ratio: 3 / 4; border-radius: 10px; border: 1px solid var(--border); background: #FFFBF4; }
 .st-store-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .st-store-url { overflow-wrap: anywhere; }
-@media print {
-  body.printing-store .qr-poster:not(.store-poster) { display: none !important; }
-  body.printing-poster:not(.printing-store) .store-poster { display: none !important; }
-}
 
 /* Admin → Owners → New account */
 .admin-new-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -7444,8 +7439,6 @@ i.r { color: var(--red); }
 .admin-store [aria-invalid="true"] { border-color: var(--red) !important; }
 .admin-store-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; padding: 0; min-height: 0; background: none; border: 0; color: var(--primary-ink); }
 .admin-store-qr { display: flex; gap: 18px; align-items: center; margin: 10px 0 14px; color: var(--text); }
-.admin-store-code { flex: none; width: 168px; height: 168px; padding: 12px; background: #fff; border-radius: 12px; border: 1px solid var(--border); }
-.admin-store-code svg { width: 100%; height: 100%; display: block; }
 .admin-store-side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .admin-store-url { font-size: 13px; color: var(--primary-ink); word-break: break-all; }
 .admin-store-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -7455,7 +7448,7 @@ i.r { color: var(--red); }
 @media (max-width: 640px) {
   .admin-store-grid { grid-template-columns: 1fr; }
   .admin-store-qr { flex-direction: column; align-items: flex-start; }
-  .admin-store-code { width: 200px; height: 200px; align-self: center; }
+  .admin-store-qr .store-poster-img { width: 210px; align-self: center; }
   .admin-store-actions > * { flex: 1 1 calc(50% - 8px); }
   .admin-addon-row { flex-wrap: wrap; }
 }
