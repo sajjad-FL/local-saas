@@ -29,6 +29,7 @@ const businessSchema = new Schema({
     productQr: { type: Boolean, default: false }, // ELQIVO app: products with photos and certificate QR codes
     storeQr: { type: Boolean, default: false },   // one QR for the shop: public page with review and social links
     shopInventory: { type: Boolean, default: false }, // QEVION app: barcode-scanned products, prices and stock
+    waReminders: { type: Boolean, default: false }, // automatic WhatsApp reminders; each message costs money
   },
   // QEVION: what kind of shop (see addons/shopKinds.js). The app's words, fields and screens follow it.
   shopKind: { type: String, enum: ['general', 'medical', 'electrical', 'textile', 'eggs', 'motorparts', 'restaurant'], default: 'general' },

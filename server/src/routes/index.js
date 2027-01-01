@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { businessRoutes } from './businessRoutes.js';
 import { memberRoutes } from './memberRoutes.js';
 import { User } from '../models/index.js';
+import { whatsappReady } from '../services/whatsappService.js';
 import { updateProfile, changePassword } from '../controllers/authController.js';
 import { rateLimit } from '../middlewares/rateLimit.js';
 import { listStaff, addStaffMember, updateStaffMember, removeStaffMember, newStaffPassword } from '../controllers/staffController.js';
@@ -15,7 +16,7 @@ apiRoutes.get('/me', async (req, res, next) => {
     if (!user) return res.status(401).json({ error: 'unauthorized' });
     res.json({ _id: user._id, name: user.name, phone: user.phone, role: user.role || 'user', mustChangePassword: !!user.mustChangePassword, supportPhone: process.env.SUPPORT_PHONE || null,
       // Settings shows whether automatic WhatsApp reminders can actually go out
-      waConnected: !!(process.env.WA_TOKEN && process.env.WA_PHONE_ID) });
+      waConnected: whatsappReady() });
   } catch (err) {
     next(err);
   }

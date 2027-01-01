@@ -7,6 +7,8 @@ const reminderSchema = new Schema({
   memberId: ref('Member'),
   businessId: ref('Business'),
   amount: Number,
+  template: String, // which message, see services/whatsappService.js
+  result: { type: String, enum: ['sent', 'unknown'], default: 'sent' }, // unknown = Authkey gave no clear answer
   sentAt: { type: Date, default: Date.now },
 });
 
