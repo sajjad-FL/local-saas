@@ -38,6 +38,7 @@ const ADDONS = [
   ['storeQr', 'Store QR page', 'One QR for the shop: customers see Google review, Instagram, Facebook, WhatsApp and directions. The admin or the owner (in Settings) fills the links.'],
   ['productQr', 'Product QR (ELQIVO app)', 'Products with photos and a certificate QR per product, made in the ELQIVO phone app with the owner’s usual login.'],
   ['shopInventory', 'Shop inventory (QEVION app)', 'Scan barcodes to add products with ₹ prices, photos and stock counts, in the QEVION phone app with the owner’s usual login.'],
+  ['waReminders', 'Automatic WhatsApp reminders', 'Every day at 10 AM, members who owe or are about to renew get a WhatsApp message from the Quivom number. Each message is paid from the Authkey balance. Not for billing shops (QEVION app).'],
 ];
 // QEVION: the kind of shop. The app's words, fields and screens follow it (server: addons/shopKinds.js).
 const SHOP_KINDS = [
@@ -70,11 +71,12 @@ function ShopKindField({ value, onChange }) {
   );
 }
 
-const ADDON_SHORT = { storeQr: 'Store QR', productQr: 'Product QR', shopInventory: 'Inventory' };
+const ADDON_SHORT = { storeQr: 'Store QR', productQr: 'Product QR', shopInventory: 'Inventory', waReminders: 'Reminders' };
 const ADDON_HINT = {
   storeQr: 'One shop QR for reviews, socials, WhatsApp and directions.',
   productQr: 'Photos and a certificate QR per product, from the ELQIVO app.',
   shopInventory: 'Barcode scanning, prices and stock, from the QEVION app.',
+  waReminders: 'Daily fee and rent reminders from the Quivom number. Each message costs money.',
 };
 const REASONS = ['Platform fee not paid', 'Requested by the owner', 'Account under review'];
 const WRITE_REASONS = ['Platform fee pending', 'Requested by the owner', 'Account under review'];

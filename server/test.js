@@ -284,3 +284,57 @@ console.log('billing helpers ok');
   assert.doesNotMatch(over, /₹/); // the old price is not promised any more
   assert.doesNotMatch(offerHtml({ ...ad, name: '<script>x</script>' }, shop, { url }), /<script>/);
 }
+
+// Automatic WhatsApp reminders: which approved message a member gets, and what Authkey's answers mean
+{
+  const { pickReminder } = await import('./src/services/reminderService.js');
+  const { indianMobile, sendTemplate } = await import('./src/services/whatsappService.js');
+  const now = utc('2027-01-10');
+  const gym = { type: 'gym', name: 'Demo Fitness' };
+  const hostel = { type: 'hostel', name: 'Demo Hostel' };
+  const member = { name: 'Ravi' };
+  const fee = { amount: 1500, dueDate: utc('2027-01-05'), kind: 'fee' };
+  const pick = (o) => pickReminder({ member, owed: [], now, ...o });
+
+  assert.deepEqual(pick({ biz: gym, owed: [fee] }), { template: 'paymentDue', amount: 1500, values: ['Ravi', '1,500', 'Demo Fitness'] });
+  assert.deepEqual(pick({ biz: hostel, roomNo: '204', owed: [fee, { ...fee, dueDate: utc('2027-01-08') }] }).values, ['Ravi', '3,000', 'Room 204, Demo Hostel', '5 Jan 2027']);
+  assert.equal(pick({ biz: hostel, owed: [fee, { ...fee, kind: 'sale' }] }).template, 'paymentDue'); // not only rent
+  assert.equal(pick({ biz: gym, owed: [{ ...fee, amount: 0 }] }), null); // paid
+
+  const sub = { periodEnd: utc('2027-01-12') };
+  assert.deepEqual(pick({ biz: gym, sub, fee: 1500 }).values, ['Ravi', 'Demo Fitness', '12 Jan 2027', '1,500']);
+  assert.deepEqual(pick({ biz: hostel, sub, fee: 6500, credit: 500, roomNo: '204' }).values, ['Ravi', '6,000', 'Room 204, Demo Hostel', '12 Jan 2027']);
+  assert.equal(pick({ biz: gym, sub, fee: 1500, credit: 1500 }), null); // paid in advance
+  assert.equal(pick({ biz: gym, sub: { periodEnd: utc('2027-01-20') }, fee: 1500 }), null); // too early
+  assert.equal(pick({ biz: { type: 'mess', name: 'M' }, sub, fee: 1500 }), null); // no approved message for it
+
+  assert.equal(indianMobile('+91 98765-43210'), '9876543210');
+  assert.equal(indianMobile('09876543210'), '9876543210');
+  assert.equal(indianMobile('1000000001'), null); // demo data
+  assert.equal(indianMobile(''), null);
+
+  const realFetch = globalThis.fetch;
+  const answer = async (status, body) => {
+    globalThis.fetch = async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+    return sendTemplate('9876543210', '1', ['a']);
+  };
+  try {
+    // refused with a 200: this is what Authkey really answers to a wrong key
+    const refused = await answer(200, { status: 'Fail', Message: 'Invalid authkey or insufficient balance' });
+    assert.deepEqual([refused.result, refused.stop], ['refused', true]);
+    assert.equal((await answer(200, { status: 'Fail', Message: 'Template not approved' })).stop, false);
+    assert.equal((await answer(200, { status: 'Success', Message: 'Submitted Successfully' })).result, 'sent');
+    assert.equal((await answer(200, 'oops')).result, 'unknown');
+    assert.equal((await answer(502, 'bad gateway')).result, 'unknown');
+    let body;
+    globalThis.fetch = async (_url, opts) => { body = JSON.parse(opts.body); return new Response('{"status":"Success"}'); };
+    await sendTemplate('9876543210', '60985', ['Ravi\nKumar', '1,500']);
+    assert.deepEqual(body, { country_code: '91', mobile: '9876543210', wid: '60985', type: 'text', bodyValues: { 1: 'Ravi Kumar', 2: '1,500' } });
+    globalThis.fetch = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); };
+    assert.equal((await sendTemplate('9876543210', '1', ['a'])).result, 'refused');
+    globalThis.fetch = async () => { throw new DOMException('slow', 'TimeoutError'); };
+    assert.equal((await sendTemplate('9876543210', '1', ['a'])).result, 'unknown'); // may have gone out
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}

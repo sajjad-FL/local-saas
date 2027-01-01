@@ -2,6 +2,7 @@ export const ADDONS = {
   productQr: 'Product QR (ELQIVO app)',
   storeQr: 'Store QR page',
   shopInventory: 'Shop inventory (QEVION app)',
+  waReminders: 'Automatic WhatsApp reminders',
 };
 
 // Route guard after resolveBizParam: the add-on must be switched on for this business.

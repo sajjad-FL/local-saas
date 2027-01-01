@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import QRCode from 'qrcode';
-import { api, userId, download, rupees } from '../api.js';
+import { api, userId, download } from '../api.js';
 import { toast } from '../toast.jsx';
 import { downloadPoster, downloadQr, posterSvg, printPoster } from '../storePoster.js';
 import { COLORS, useBiz, useTheme } from '../contexts.js';
@@ -33,6 +33,7 @@ export default function Settings() {
   const backupKey = `backup:${biz._id}`;
   const [lastBackup, setLastBackup] = useState(() => Number(readLS(backupKey)) || null);
   const remindersOn = biz.notifications?.renewalReminders ?? true;
+  const waSending = !!me?.waConnected && !!biz.addons?.waReminders; // the admin switches sending on per business
   const attendanceOn = usesAttendance(biz);
   const billingShop = isBillingShop(biz); // only what a billing counter needs
 
@@ -43,8 +44,8 @@ export default function Settings() {
     },
     {
       key: 'wa', icon: WhatsAppIcon, label: 'Auto reminders',
-      value: !remindersOn ? 'Off' : me?.waConnected ? '✓ Sending daily' : 'Not connected',
-      tone: !remindersOn ? 'grey' : me?.waConnected ? 'green' : 'amber', warn: remindersOn && me && !me.waConnected,
+      value: !remindersOn ? 'Off' : waSending ? '✓ Sending daily' : 'Not switched on',
+      tone: !remindersOn ? 'grey' : waSending ? 'green' : 'amber', warn: remindersOn && !!me && !waSending,
     },
     {
       key: 'att', icon: CalendarCheckIcon, label: 'Attendance',
@@ -117,7 +118,7 @@ export default function Settings() {
         <div className="st-col">
           {billingShop ? <OutletCard isOwner={isOwner} billingShop /> : <UpiCard isOwner={isOwner} />}
           {biz.addons?.storeQr && <StoreQrCard isOwner={isOwner} />}
-          {billingShop ? downloads : <RemindersCard isOwner={isOwner} waConnected={me?.waConnected} />}
+          {billingShop ? downloads : <RemindersCard isOwner={isOwner} sending={me ? waSending : undefined} />}
         </div>
 
         <div className="st-col">
@@ -348,8 +349,23 @@ function StoreQrCard({ isOwner }) {
   );
 }
 
-// Automatic WhatsApp reminders, with the message members actually get
-function RemindersCard({ isOwner, waConnected }) {
+// The approved WhatsApp messages members get (server: services/whatsappService.js)
+const reminderSamples = (biz) => {
+  const day = (n) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  const due = `Hello Rohit, your payment of Rs 1,500 for ${biz.name} is pending. Please pay at the earliest to keep your account up to date. If you have already paid, please ignore this message.`;
+  if (biz.type === 'gym') return [
+    ['3 days before the plan ends', `Hello Rohit, your membership at ${biz.name} ends on ${day(3)}. The renewal amount is Rs 1,500. Please renew before this date to keep your membership active.`],
+    ['When money is owed', due],
+  ];
+  if (biz.type === 'hostel') return [
+    ['3 days before rent is due', `Hello Rohit, your rent of Rs 6,500 for Room 204, ${biz.name} is due on ${day(3)}. Please pay by this date. If you have already paid, please ignore this message.`],
+    ['When rent is late', `Hello Rohit, your rent of Rs 6,500 for Room 204, ${biz.name} was due on ${day(-2)} and is still unpaid. Please pay as soon as possible, or contact the hostel office if you have already paid.`],
+  ];
+  return [['When money is owed', due]];
+};
+
+// Automatic WhatsApp reminders, with the messages members actually get
+function RemindersCard({ isOwner, sending }) {
   const biz = useBiz();
   const qc = useQueryClient();
   const w = words(biz.type);
@@ -360,13 +376,13 @@ function RemindersCard({ isOwner, waConnected }) {
     mutationFn: (body) => api(`/businesses/${biz._id}`, { method: 'PATCH', body }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['businesses'] }),
   });
-  const sample = `Hi Rohit, your payment of ${rupees(1500)} for ${biz.name} is pending. Please pay at the earliest. Thank you!${biz.upiId ? ` Pay via UPI: upi://pay?pa=${biz.upiId}…` : ''}`;
+  const early = biz.type === 'gym' ? ', or whose plan ends in 3 days,' : biz.type === 'hostel' ? ', or whose rent is due in 3 days,' : '';
 
   return (
     <section className="st-card st-rows">
       <div className="st-card-head">
         <span className="st-card-icon wa"><WhatsAppIcon size={15} /></span>
-        <span><b>WhatsApp reminders</b><span className="st-dim">Every day at 10 AM, {w.member}s who owe get one, with your pay link</span></span>
+        <span><b>WhatsApp reminders</b><span className="st-dim">Every day at 10 AM, {w.member}s who owe{early} get one from the Quivom number</span></span>
       </div>
       <div className="st-row">
         <span className="st-row-text"><b>Send them automatically</b><span>{enabled ? 'On' : 'Off — you can still send them yourself from Collect'}</span></span>
@@ -385,11 +401,16 @@ function RemindersCard({ isOwner, waConnected }) {
           ))}
         </div>
       </div>
-      <div className="st-wa-preview" aria-label="Example reminder">
-        <div className="st-wa-bubble">{sample}<span>10:00 AM</span></div>
+      <div className="st-wa-preview" aria-label="Example reminders">
+        {reminderSamples(biz).map(([when, text]) => (
+          <div key={when} className="st-wa-sample">
+            <span className="st-wa-when">{when}</span>
+            <div className="st-wa-bubble">{text}<span>10:00 AM</span></div>
+          </div>
+        ))}
       </div>
-      {enabled && waConnected === false && (
-        <div className="st-wa-note"><b>Not connected yet.</b> Automatic sending needs WhatsApp to be connected on the server. Until then, tap Remind on Collect — WhatsApp opens with this message ready.</div>
+      {enabled && sending === false && (
+        <div className="st-wa-note"><b>Not switched on for {biz.name} yet.</b> Ask Quivom support to start automatic sending. Until then, tap Remind on Collect and WhatsApp opens with a message ready.</div>
       )}
       {!isOwner && <p className="st-dim" style={{ margin: '0 18px 14px' }}>Only the owner can change these.</p>}
       {save.error && <p className="error" role="alert" style={{ margin: '0 18px 14px' }}>{save.error.message}</p>}
